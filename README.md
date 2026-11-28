@@ -1,25 +1,38 @@
 # Bonafide
 
-**A calibrated, provenance-first framework for detecting AI-generated media — honest about what it knows, and about what it doesn't.**
+**Bonafide checks whether a piece of media was AI-generated, and it tells you when it can't tell.**
 
-In an age of deepfakes and synthetic everything, the question "was this made by a human or by AI?" matters more each day. The existing detectors answer it with confident binaries that are wrong often enough — and in biased enough ways — that their own customers are turning them off.
+Most AI detectors answer "did a person make this?" with a confident yes or no. They're wrong often
+enough, and biased enough, that a lot of their own customers have turned them off. Bonafide
+treats the question as evidence under uncertainty. The design combines hard provenance
+(C2PA / Content Credentials), watermarks (SynthID) and ML detectors into **one calibrated
+probability with a confidence interval and a readable evidence report**, and it
+**abstains** when the evidence doesn't support a call. It hands you evidence. It doesn't
+accuse anyone.
 
-Bonafide takes a different bet. It treats detection as **evidence aggregation under uncertainty**: it fuses hard provenance (C2PA / Content Credentials), watermarks (SynthID), and an ensemble of ML detectors into **one calibrated probability with a confidence interval and a readable evidence report** — and it **abstains** when the evidence doesn't support a confident call. Evidence, never an accusation.
+![bonafide detect on two signed images: an AI claim is believed, a self-signed camera claim counts for nothing](docs/img/detect.svg)
 
-- **The moat:** a Bayesian evidence-fusion + calibration engine that combines cryptographic proof and noisy ML scores into one honest, auditable verdict.
-- **The architecture:** ports-and-adapters, so any detector for any medium plugs in — **text and images** first, **audio and video** as drop-in adapters later, with zero core changes.
-- **The wedge:** the only detector you can actually trust — plus a regulatory tailwind (EU AI Act Article 50, effective 2 Aug 2026).
+Two things to notice in that run. A signed "this is AI-generated" claim is believed even
+from a signer nobody has heard of (discounted a bit), since nobody lies in that direction.
+A signed "a camera took this" claim from the same unknown signer counts for zero, because
+self-signing a camera claim onto an AI image is exactly how provenance gets spoofed.
+
+How it's put together:
+
+- **Fusion and calibration.** A Bayesian engine combines cryptographic proof and noisy ML
+  scores into one verdict you can audit.
+- **Ports and adapters.** Any detector for any medium plugs in. Text and images come first.
+  Audio and video can be added later as adapters without touching the core.
+- **Why now.** The EU AI Act's Article 50 transparency rules apply from 2 Aug 2026.
 
 See [DESIGN.md](DESIGN.md) for the full technical design.
 
-**Status:** M2a — a real, trust-verified **C2PA / Content Credentials** signal for images (M1),
-plus a real **calibration + conformal-abstention** core with an evaluation harness and
-`bonafide fit` / `bonafide eval` (M2a). The neural text ensemble lands in M2b, so text still uses a
-placeholder heuristic and mostly returns `abstain`. See [ROADMAP.md](ROADMAP.md) for the plan.
-
-**Paused since 2026-11-28.** The C2PA check and the calibration core work and stay
-installable. The text and image detectors described below are not built, and they wait until
-I have a real workload to run them on. The roadmap says what would restart the work.
+**Status: paused since 2026-11-28.** What works and stays installable: a real,
+trust-verified **C2PA / Content Credentials** check for images, and the **calibration +
+conformal-abstention** core with an evaluation harness (`bonafide fit` / `bonafide eval`).
+What isn't built: the neural text and image detectors. Text still uses a placeholder
+heuristic and mostly returns `abstain`. I'll pick it back up when I have a real workload to
+run it on, and [ROADMAP.md](ROADMAP.md) says what would restart the work.
 
 ---
 
@@ -31,12 +44,12 @@ I have a real workload to run them on. The roadmap says what would restart the w
 uv venv                                     # create .venv
 uv pip install -e ".[dev,provenance]"       # install (core is pure-Python; ML is an extra)
 
-# CLI — analyze an image's Content Credentials, or some text
+# CLI: analyze an image's Content Credentials, or some text
 uv run bonafide detect ./photo.jpg
 uv run bonafide detect --text "The quick brown fox jumps over the lazy dog near the bridge."
 uv run bonafide detect ./photo.jpg --json
 
-# API — starts on http://localhost:8000 (interactive docs at /docs)
+# API: starts on http://localhost:8000 (interactive docs at /docs)
 uv run uvicorn bonafide.service.app:app --reload
 ```
 
@@ -53,9 +66,8 @@ Evidence:
 Conflicts: none
 ```
 
-Everything else still answers honestly: an unsigned image, a self-signed "a camera took this"
-spoof, and ordinary text all return **abstain**, because Bonafide refuses to guess. The text
-ensemble and real calibration arrive in M2.
+Everything else still answers honestly. An unsigned image, a self-signed "a camera took
+this" spoof and ordinary text all return **abstain**, because Bonafide won't guess.
 
 ### Commands
 
@@ -79,13 +91,13 @@ ensemble and real calibration arrive in M2.
 | `.[text]` | zero-shot text detectors + SynthID-Text (`torch`, `transformers`) | M2 |
 | `.[image]` | image forensic detectors | M3 |
 | `.[explain]` | Claude-rendered evidence reports | M4 |
-| `.[all]` | everything above | — |
+| `.[all]` | everything above | |
 
 ## Project docs
 
 | Doc | What's in it |
 |---|---|
-| [DESIGN.md](DESIGN.md) | The full design and rationale — the single source of truth. |
+| [DESIGN.md](DESIGN.md) | The full design and the reasons behind it. |
 | [ROADMAP.md](ROADMAP.md) | The milestone checklist (the plan + what's done). |
 | [docs/adr/](docs/adr/) | Architecture Decision Records. |
 
@@ -96,4 +108,4 @@ Python 3.11+ · Pydantic v2 · FastAPI + Uvicorn · Typer CLI · `uv` + hatchlin
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+MIT, see [LICENSE](LICENSE).

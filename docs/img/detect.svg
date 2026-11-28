@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 770 584" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="14">
+  <rect x="8" y="8" width="754" height="568" rx="10" fill="#161b22" stroke="#30363d"/>
+  <circle cx="34" cy="28" r="6" fill="#ff5f56"/>
+  <circle cx="54" cy="28" r="6" fill="#ffbd2e"/>
+  <circle cx="74" cy="28" r="6" fill="#27c93f"/>
+  <text x="385" y="33" fill="#8b949e" font-size="13" text-anchor="middle">bonafide detect: two signed images, one unknown signer</text>
+  <line x1="8" y1="50" x2="762" y2="50" stroke="#30363d"/>
+  <text x="26" y="76" xml:space="preserve"><tspan fill="#8b949e"># a signed "this was made by a generative model" claim</tspan></text>
+  <text x="26" y="97" xml:space="preserve"><tspan fill="#f0f6fc" font-weight="bold">$</tspan><tspan fill="#c9d1d9"> bonafide detect generated.png</tspan></text>
+  <text x="26" y="118" xml:space="preserve"><tspan fill="#f0f6fc" font-weight="bold">Bonafide verdict: 99% AI-generated (CI 98-100%)  |  decision: </tspan><tspan fill="#f85149">AI</tspan></text>
+  <text x="26" y="139" xml:space="preserve"><tspan fill="#c9d1d9">modality: image  |  coverage: 95%</tspan></text>
+  <text x="26" y="181" xml:space="preserve"><tspan fill="#c9d1d9">Evidence:</tspan></text>
+  <text x="26" y="202" xml:space="preserve"><tspan fill="#c9d1d9">  </tspan><tspan fill="#3fb950">[+]</tspan><tspan fill="#c9d1d9"> c2pa.manifest   conclusive llr +6.00  x0.85  -&gt; </tspan><tspan fill="#f0f6fc" font-weight="bold">+5.10</tspan></text>
+  <text x="26" y="223" xml:space="preserve"><tspan fill="#c9d1d9">      basis=digitalSourceType:trainedAlgorithmicMedia, validation_state=Valid,</tspan></text>
+  <text x="26" y="244" xml:space="preserve"><tspan fill="#c9d1d9">      signer=C2PA Test Signing Cert, ...</tspan></text>
+  <text x="26" y="265" xml:space="preserve"><tspan fill="#c9d1d9">      </tspan><tspan fill="#8b949e">note=AI claim not vouched for by a trust-listed signer on the active manifest -</tspan></text>
+  <text x="26" y="286" xml:space="preserve"><tspan fill="#c9d1d9">      </tspan><tspan fill="#8b949e">discounted as a statement against interest (ADR-0003)</tspan></text>
+  <text x="26" y="328" xml:space="preserve"><tspan fill="#8b949e"># the same unknown signer claiming "a camera took this"</tspan></text>
+  <text x="26" y="349" xml:space="preserve"><tspan fill="#f0f6fc" font-weight="bold">$</tspan><tspan fill="#c9d1d9"> bonafide detect camera-claim.png</tspan></text>
+  <text x="26" y="370" xml:space="preserve"><tspan fill="#f0f6fc" font-weight="bold">Bonafide verdict: 50% AI-generated (CI 27-73%)  |  decision: </tspan><tspan fill="#d29922">ABSTAIN</tspan></text>
+  <text x="26" y="391" xml:space="preserve"><tspan fill="#c9d1d9">modality: image  |  coverage: 95%</tspan></text>
+  <text x="26" y="433" xml:space="preserve"><tspan fill="#c9d1d9">Evidence:</tspan></text>
+  <text x="26" y="454" xml:space="preserve"><tspan fill="#c9d1d9">  </tspan><tspan fill="#3fb950">[+]</tspan><tspan fill="#c9d1d9"> c2pa.manifest   conclusive llr -6.00  x0.00  -&gt; </tspan><tspan fill="#f0f6fc" font-weight="bold">-0.00</tspan></text>
+  <text x="26" y="475" xml:space="preserve"><tspan fill="#c9d1d9">      basis=digitalSourceType:digitalCapture, validation_state=Valid,</tspan></text>
+  <text x="26" y="496" xml:space="preserve"><tspan fill="#c9d1d9">      signer=C2PA Test Signing Cert, ...</tspan></text>
+  <text x="26" y="517" xml:space="preserve"><tspan fill="#c9d1d9">      </tspan><tspan fill="#8b949e">note=capture/human claim not vouched for by a trust-listed signer on the active</tspan></text>
+  <text x="26" y="538" xml:space="preserve"><tspan fill="#c9d1d9">      </tspan><tspan fill="#8b949e">manifest - counted as zero (self-signed 'camera' claims are exactly how</tspan></text>
+  <text x="26" y="559" xml:space="preserve"><tspan fill="#c9d1d9">      </tspan><tspan fill="#8b949e">provenance is spoofed)</tspan></text>
+</svg>
