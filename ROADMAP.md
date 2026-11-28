@@ -80,5 +80,24 @@ The milestone checklist.
 
 ---
 
+## Real use (added 2026-11-28)
+
+From here on, Bonafide gets put to work on real workloads before it gets new features. A
+milestone in this section is done when three things hold. The tool runs on a real workload
+on a schedule, not in a demo script. Nothing load-bearing is mocked: recorded fixtures are
+fine only when a live run made them and can remake them. And a result from that use is
+published here. It's part of one plan across my tools. Shared plumbing comes first: gatecheck
+on httpx with a public API, `kinescope.patch()`, whole applications as gatecheck targets, and
+probability and command graders. Then Sooth, my forecasting bot, and Countercheck, my
+store-chatbot checker, become the first hosts.
+
+**Parked.** Bonafide's text signal is still the M0 placeholder, so it doesn't meet the
+bar above, and none of my projects has images to check on a schedule. The C2PA check is
+real. Until I choose between building the text ensemble (M2b, with LSAP-1 and my fiction as
+its hosts), naming an image workload, or narrowing Bonafide to an honest Content
+Credentials verifier, nothing new lands here.
+
+---
+
 **North star:** the one AI detector people actually trust — because it is calibrated, it explains
 every verdict, and it says "I don't know" instead of ruining someone with a confident false positive.
