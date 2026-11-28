@@ -91,11 +91,22 @@ on httpx with a public API, `kinescope.patch()`, whole applications as gatecheck
 probability and command graders. Then Sooth, my forecasting bot, and Countercheck, my
 store-chatbot checker, become the first hosts.
 
-**Parked.** Bonafide's text signal is still the M0 placeholder, so it doesn't meet the
-bar above, and none of my projects has images to check on a schedule. The C2PA check is
-real. Until I choose between building the text ensemble (M2b, with LSAP-1 and my fiction as
-its hosts), naming an image workload, or narrowing Bonafide to an honest Content
-Credentials verifier, nothing new lands here.
+**Paused (decided 2026-11-28).** Bonafide doesn't meet the bar above, and I'm not going to
+pretend it does:
+
+- **No real workload.** None of my projects needs a verdict on text or images on a
+  schedule. LSAP-1 measures how prose is built and rules detection out by design, so it
+  isn't one.
+- **The text signal is still the M0 placeholder.** Building the neural ensemble (M2b) with
+  nothing to run it on would be a feature no workload asked for.
+- **What is real stays as it is.** The C2PA / Content Credentials check and the calibration
+  and abstention core work, are tested, and stay installable from PyPI.
+
+**What un-pauses it:** a workload of mine that needs a verdict on a schedule. Two would
+count: an image pipeline where provenance matters, or my fiction's slop checks wanting a
+calibrated score in place of heuristics. When one exists, the first step is a one-day
+go/no-go: run Binoculars with a small model pair on this laptop's GPU against that
+workload's own text, and continue to M2b only if it separates the two classes there.
 
 ---
 

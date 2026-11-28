@@ -17,6 +17,10 @@ plus a real **calibration + conformal-abstention** core with an evaluation harne
 `bonafide fit` / `bonafide eval` (M2a). The neural text ensemble lands in M2b, so text still uses a
 placeholder heuristic and mostly returns `abstain`. See [ROADMAP.md](ROADMAP.md) for the plan.
 
+**Paused since 2026-11-28.** The C2PA check and the calibration core work and stay
+installable. The text and image detectors described below are not built, and they wait until
+I have a real workload to run them on. The roadmap says what would restart the work.
+
 ---
 
 ## Run it
