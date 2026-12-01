@@ -20,14 +20,27 @@ from .types import Evidence, InputContext, Verdict
 
 
 def engine_version(artifact: CalibrationArtifact | None = None) -> str:
-    """Version string stamped into every Verdict for reproducibility (incl. the calibration)."""
+    """Version string stamped into every Verdict for reproducibility (incl. the calibration).
+
+    Args:
+        artifact: The calibration in use; None for the uncalibrated default.
+
+    Returns:
+        The version.
+    """
     cal = (artifact or default_artifact()).version
     return f"bonafide/{__version__}+fuse-{FUSION_VERSION}+cal-{cal}"
 
 
 def default_registry() -> SignalRegistry:
-    """The signals wired up by default. Grows one adapter per milestone; signals whose
-    optional extra isn't installed are simply not offered (never an import error)."""
+    """The signals wired up by default.
+
+    Grows one adapter per milestone; signals whose optional extra isn't installed are
+    simply not offered (never an import error).
+
+    Returns:
+        The registry.
+    """
     registry = SignalRegistry()
     registry.register(LexicalHeuristicSignal())
     try:
@@ -76,7 +89,18 @@ def detect_text(
     registry: SignalRegistry | None = None,
     calibration: CalibrationArtifact | None = None,
 ) -> Verdict:
-    """Detect on a raw text string."""
+    """Detect on a raw text string.
+
+    Args:
+        text: The text.
+        prior_ai: The prior probability of AI.
+        alpha: The target error rate for the abstention gate.
+        registry: The signals to run; None for the default ones.
+        calibration: The fitted artifact; None for the uncalibrated default.
+
+    Returns:
+        The verdict.
+    """
     return _run(
         context_from_text(text),
         registry=registry or default_registry(),
@@ -95,7 +119,19 @@ def detect_bytes(
     registry: SignalRegistry | None = None,
     calibration: CalibrationArtifact | None = None,
 ) -> Verdict:
-    """Detect on raw bytes (modality is sniffed; ``path`` helps the sniffer)."""
+    """Detect on raw bytes (modality is sniffed; ``path`` helps the sniffer).
+
+    Args:
+        data: The bytes.
+        path: The file's name, if known.
+        prior_ai: The prior probability of AI.
+        alpha: The target error rate for the abstention gate.
+        registry: The signals to run; None for the default ones.
+        calibration: The fitted artifact; None for the uncalibrated default.
+
+    Returns:
+        The verdict.
+    """
     return _run(
         context_from_bytes(data, path=path),
         registry=registry or default_registry(),
@@ -113,7 +149,18 @@ def detect_file(
     registry: SignalRegistry | None = None,
     calibration: CalibrationArtifact | None = None,
 ) -> Verdict:
-    """Detect on a file, read from disk."""
+    """Detect on a file, read from disk.
+
+    Args:
+        path: The file.
+        prior_ai: The prior probability of AI.
+        alpha: The target error rate for the abstention gate.
+        registry: The signals to run; None for the default ones.
+        calibration: The fitted artifact; None for the uncalibrated default.
+
+    Returns:
+        The verdict.
+    """
     return _run(
         context_from_path(path),
         registry=registry or default_registry(),
@@ -131,7 +178,18 @@ def detect(
     registry: SignalRegistry | None = None,
     calibration: CalibrationArtifact | None = None,
 ) -> Verdict:
-    """Convenience entry point: treat ``source`` as a file if it exists on disk, else as text."""
+    """Convenience entry point: treat ``source`` as a file if it exists on disk, else as text.
+
+    Args:
+        source: A path, or text.
+        prior_ai: The prior probability of AI.
+        alpha: The target error rate for the abstention gate.
+        registry: The signals to run; None for the default ones.
+        calibration: The fitted artifact; None for the uncalibrated default.
+
+    Returns:
+        The verdict.
+    """
     try:
         is_file = Path(source).is_file()
     except OSError:

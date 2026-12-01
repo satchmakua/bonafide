@@ -26,7 +26,14 @@ _IMAGE_FTYP_BRANDS = {b"heic", b"heix", b"heif", b"mif1", b"msf1", b"avif", b"av
 
 
 def sniff_mime(data: bytes) -> str | None:
-    """The MIME type of an image byte string, or None if it isn't a format we recognize."""
+    """The MIME type of an image byte string, or None if it isn't a format we recognize.
+
+    Args:
+        data: The bytes.
+
+    Returns:
+        The MIME type, or None.
+    """
     if data.startswith(_PNG_SIG):
         return "image/png"
     if data.startswith(_JPEG_SIG):
@@ -43,7 +50,15 @@ def sniff_mime(data: bytes) -> str | None:
 
 
 def sniff_modality(*, path: str | None, data: bytes | None) -> Modality:
-    """Best-effort modality detection: extension first, then magic bytes, defaulting to TEXT."""
+    """Best-effort modality detection: extension first, then magic bytes, defaulting to TEXT.
+
+    Args:
+        path: The file's name, if known.
+        data: The bytes, if read.
+
+    Returns:
+        The modality.
+    """
     if path is not None:
         ext = Path(path).suffix.lower()
         if ext in _IMAGE_EXT:
@@ -67,12 +82,32 @@ def sniff_modality(*, path: str | None, data: bytes | None) -> Modality:
 
 
 def context_from_text(text: str) -> InputContext:
+    """Wrap raw text as a signal input.
+
+    Args:
+        text: The text.
+
+    Returns:
+        The input context.
+    """
     return InputContext(modality=Modality.TEXT, text=text, mime="text/plain")
 
 
 def context_from_bytes(
     data: bytes, *, path: str | None = None, mime: str | None = None
 ) -> InputContext:
+    """Wrap raw bytes as a signal input, sniffing the modality and MIME type.
+
+    Text is decoded as UTF-8, replacing what does not decode.
+
+    Args:
+        data: The bytes.
+        path: The file's name, if known.
+        mime: The MIME type, if known; else sniffed.
+
+    Returns:
+        The input context.
+    """
     modality = sniff_modality(path=path, data=data)
     text = data.decode("utf-8", errors="replace") if modality is Modality.TEXT else None
     if mime is None:
@@ -81,5 +116,13 @@ def context_from_bytes(
 
 
 def context_from_path(path: str | Path) -> InputContext:
+    """Read a file into a signal input.
+
+    Args:
+        path: The file.
+
+    Returns:
+        The input context.
+    """
     p = Path(path)
     return context_from_bytes(p.read_bytes(), path=str(p))

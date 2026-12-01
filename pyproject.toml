@@ -39,7 +39,14 @@ image = ["torch>=2.2", "pillow>=10.4", "numpy>=2.1"]
 explain = ["anthropic>=0.40"]
 # `cryptography` builds throwaway cert chains so tests can exercise trusted-vs-untrusted
 # signers (the C2PA ingredient-laundering defense) without touching a real trust list.
-dev = ["pytest>=8.3", "httpx>=0.27", "ruff>=0.7", "mypy>=1.11", "cryptography>=43"]
+dev = [
+    "pytest>=8.3",
+    "httpx>=0.27",
+    "ruff>=0.7",
+    "mypy>=1.11",
+    "pydoclint>=0.12,<0.13",
+    "cryptography>=43",
+]
 all = ["bonafide[provenance,calibrate,text,image,explain]"]
 
 [project.scripts]
@@ -60,7 +67,16 @@ target-version = "py311"
 src = ["src", "tests"]
 
 [tool.ruff.lint]
-select = ["E", "F", "I", "UP", "B", "SIM", "C4", "RUF"]
+select = ["E", "F", "I", "UP", "B", "SIM", "C4", "RUF", "D"]
+# Dunder methods need no docstring of their own; constructors are documented in their
+# class's docstring (Google style).
+ignore = ["D105", "D107"]
+
+[tool.ruff.lint.pydocstyle]
+convention = "google"
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["D"]
 
 [tool.ruff.lint.flake8-bugbear]
 # Typer's design puts Option()/Argument() in parameter defaults; that's the idiom, not a bug.
@@ -75,6 +91,16 @@ plugins = ["pydantic.mypy"]
 [[tool.mypy.overrides]]
 module = "c2pa"
 ignore_missing_imports = true  # ships no py.typed marker; treat as Any at the boundary
+
+# Docstrings must match the signatures: every argument, return, yield and raised
+# exception documented, types left to the annotations.
+[tool.pydoclint]
+style = "google"
+arg-type-hints-in-docstring = false
+check-return-types = false
+check-yield-types = false
+skip-checking-short-docstrings = false
+exclude = '\.git|\.venv|tests'
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

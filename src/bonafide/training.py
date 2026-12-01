@@ -28,7 +28,17 @@ _EPS = 1e-4
 
 
 def as_label(value: object) -> int:
-    """Normalize a label to 1 (AI) or 0 (human)."""
+    """Normalize a label to 1 (AI) or 0 (human).
+
+    Args:
+        value: A label: a word such as "ai" or "human", or a number.
+
+    Returns:
+        1 for AI, 0 for human.
+
+    Raises:
+        ValueError: If a string label is not one of the known words.
+    """
     if isinstance(value, str):
         v = value.strip().lower()
         if v in {"ai", "1", "machine", "generated", "synthetic"}:
@@ -42,7 +52,17 @@ def as_label(value: object) -> int:
 def fit_platt(
     log_odds: Sequence[float], labels: Sequence[int], *, iterations: int = 100, ridge: float = 1e-6
 ) -> PlattCalibrator:
-    """Fit ``p = sigmoid(a*L + b)`` by Newton-Raphson on the logistic negative log-likelihood."""
+    """Fit ``p = sigmoid(a*L + b)`` by Newton-Raphson on the logistic negative log-likelihood.
+
+    Args:
+        log_odds: The raw fused log-odds.
+        labels: The true labels.
+        iterations: The most Newton steps.
+        ridge: The ridge added to the Hessian, for stability.
+
+    Returns:
+        The fitted calibrator.
+    """
     xs = [float(v) for v in log_odds]
     ys = [as_label(v) for v in labels]
     a, b = 1.0, 0.0
@@ -73,7 +93,15 @@ def fit_platt(
 
 
 def _pava(values: list[float], weights: list[float]) -> list[float]:
-    """Pool-adjacent-violators: the non-decreasing least-squares fit of ``values``."""
+    """Pool-adjacent-violators: the non-decreasing least-squares fit of ``values``.
+
+    Args:
+        values: The values, in order.
+        weights: Each value's weight.
+
+    Returns:
+        The fitted non-decreasing values.
+    """
     blocks: list[list[float]] = []  # each: [weighted_sum, weight, n_items]
     for value, weight in zip(values, weights, strict=True):
         block = [value * weight, weight, 1.0]
@@ -88,7 +116,18 @@ def _pava(values: list[float], weights: list[float]) -> list[float]:
 
 
 def fit_isotonic(log_odds: Sequence[float], labels: Sequence[int]) -> IsotonicCalibrator:
-    """Fit a monotone calibration table via PAVA over labels sorted by log-odds."""
+    """Fit a monotone calibration table via PAVA over labels sorted by log-odds.
+
+    Args:
+        log_odds: The raw fused log-odds.
+        labels: The true labels.
+
+    Returns:
+        The fitted calibrator.
+
+    Raises:
+        ValueError: If there are no examples.
+    """
     paired = sorted(zip((float(v) for v in log_odds), (as_label(v) for v in labels), strict=True))
     if not paired:
         raise ValueError("fit_isotonic requires at least one (log_odds, label) example")
@@ -106,8 +145,17 @@ def fit_isotonic(log_odds: Sequence[float], labels: Sequence[int]) -> IsotonicCa
 
 
 def conformal_quantile(scores: Sequence[float], alpha: float) -> float:
-    """The split-conformal threshold: the ceil((n+1)(1-alpha))-th smallest score (inf if it
-    exceeds n, meaning "include this class for every input")."""
+    """The split-conformal threshold: the ceil((n+1)(1-alpha))-th smallest score.
+
+    It is inf if that exceeds n, meaning "include this class for every input".
+
+    Args:
+        scores: The nonconformity scores.
+        alpha: The target error rate.
+
+    Returns:
+        The threshold.
+    """
     n = len(scores)
     if n == 0:
         return math.inf
@@ -120,7 +168,16 @@ def conformal_quantile(scores: Sequence[float], alpha: float) -> float:
 def fit_conformal_gate(
     log_odds: Sequence[float], labels: Sequence[int], *, alpha: float = 0.1
 ) -> SplitConformalGate:
-    """Fit class-conditional conformal thresholds (nonconformity: -L for ai, +L for human)."""
+    """Fit class-conditional conformal thresholds (nonconformity: -L for ai, +L for human).
+
+    Args:
+        log_odds: The raw fused log-odds.
+        labels: The true labels.
+        alpha: The target error rate.
+
+    Returns:
+        The fitted gate.
+    """
     xs = [float(v) for v in log_odds]
     ys = [as_label(v) for v in labels]
     ai_scores = [-x for x, y in zip(xs, ys, strict=True) if y == 1]
@@ -146,6 +203,20 @@ def fit_artifact(
     ``prior_ai`` is the prior the ``log_odds`` were computed at; it is recorded so inference can
     lock to the same calibrated scale. Both classes must be present — calibrating a detector on a
     one-class corpus produces a gate that emits confident false 'ai'/'human' decisions.
+
+    Args:
+        log_odds: The raw fused log-odds.
+        labels: The true labels.
+        method: The calibration method: isotonic or platt.
+        alpha: The target error rate for the gate.
+        prior_ai: The prior the log-odds were computed at.
+        meta: Provenance to record in the artifact.
+
+    Returns:
+        The artifact.
+
+    Raises:
+        ValueError: If only one class is present, or the method is unknown.
     """
     ys = [as_label(v) for v in labels]
     n_ai = sum(ys)

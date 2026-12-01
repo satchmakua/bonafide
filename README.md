@@ -79,7 +79,7 @@ this" spoof and ordinary text all return **abstain**, because Bonafide won't gue
 | `uv run bonafide detect <src> -c cal.json` | Detect using a fitted calibration artifact |
 | `uv run uvicorn bonafide.service.app:app --reload` | Run the HTTP API |
 | `uv run pytest` | Run the tests |
-| `uv run ruff check . && uv run mypy src tests` | Lint + typecheck |
+| `uv run ruff check . && uv run pydoclint src && uv run mypy src tests` | Lint, docstrings checked against signatures, typecheck |
 | `uv build` | Build the wheel/sdist |
 
 ## Optional extras (installed per milestone)

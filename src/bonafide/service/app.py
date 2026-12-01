@@ -19,6 +19,10 @@ app = FastAPI(
     description="Calibrated, provenance-first detection of AI-generated media.",
 )
 
+# An endpoint's docstring is its OpenAPI description. FastAPI cuts that text at a form
+# feed (\f), so each one's Args/Returns/Raises sections sit after one, out of the API
+# docs; a raw string can't hold a form feed, hence their `noqa: D301`.
+
 # Uvicorn/Starlette impose no body-size limit; an unbounded read() of an attacker-sized
 # upload exhausts memory. Generous for any single image or text asset.
 MAX_UPLOAD_BYTES = 64 * 2**20
@@ -26,12 +30,23 @@ MAX_UPLOAD_BYTES = 64 * 2**20
 
 @app.get("/healthz")
 def healthz() -> dict[str, str]:
+    """Report that the service is up, and the uncalibrated engine's version.
+
+    \f
+    Returns:
+        The status and the engine version.
+    """  # noqa: D301
     return {"status": "ok", "engine": engine_version()}  # uncalibrated default
 
 
 @app.get("/signals")
 def signals() -> list[dict[str, object]]:
-    """List the registered detection signals and their versions."""
+    """List the registered detection signals and their versions.
+
+    \f
+    Returns:
+        Each signal's id, tier, modalities and version.
+    """  # noqa: D301
     return [
         {
             "id": s.id,
@@ -50,7 +65,22 @@ async def detect_endpoint(
     prior: Annotated[float, Form()] = 0.5,
     alpha: Annotated[float, Form()] = 0.05,
 ) -> Verdict:
-    """Analyze either a ``text`` field or an uploaded ``file`` and return a Verdict."""
+    """Analyze either a ``text`` field or an uploaded ``file`` and return a Verdict.
+
+    \f
+    Args:
+        text: The text to analyze.
+        file: A file to analyze instead, up to ``MAX_UPLOAD_BYTES``.
+        prior: The prior probability of AI.
+        alpha: The target error rate for the abstention gate.
+
+    Returns:
+        The verdict.
+
+    Raises:
+        HTTPException: 413 if the file is over the upload limit, 422 if neither a text
+            nor a file was given.
+    """  # noqa: D301
     if file is not None:
         data = await file.read(MAX_UPLOAD_BYTES + 1)
         if len(data) > MAX_UPLOAD_BYTES:

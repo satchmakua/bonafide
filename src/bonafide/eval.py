@@ -25,6 +25,13 @@ from .types import Decision
 
 @dataclass(frozen=True)
 class Example:
+    """One labeled example of a corpus.
+
+    Attributes:
+        text: The text.
+        label: 1 for AI, 0 for human.
+        group: The subgroup it belongs to, for per-group error rates.
+    """
     text: str
     label: int  # 1 = AI, 0 = human
     group: str = "all"
@@ -32,12 +39,27 @@ class Example:
 
 @dataclass(frozen=True)
 class Scored:
+    """One example's raw score, before calibration.
+
+    Attributes:
+        log_odds: The fused log-odds; None when no signal applied to this input.
+        label: 1 for AI, 0 for human.
+        group: The subgroup it belongs to.
+    """
     log_odds: float | None  # None when no signal applied to this input
     label: int
     group: str
 
 
 def load_corpus(path: str | Path) -> list[Example]:
+    """Read a labeled JSONL corpus: one ``{text, label, group?}`` object a line.
+
+    Args:
+        path: The corpus file; a leading byte-order mark is ignored.
+
+    Returns:
+        The examples.
+    """
     examples: list[Example] = []
     # utf-8-sig strips a leading BOM (Windows Notepad / Excel / PowerShell default) and decodes
     # BOM-less UTF-8 identically, so a valid corpus doesn't crash on line 1.
@@ -58,7 +80,16 @@ def score_corpus(
     registry: SignalRegistry | None = None,
     prior_ai: float = 0.5,
 ) -> list[Scored]:
-    """Run the detectors over each example and keep the raw fused log-odds (pre-calibration)."""
+    """Run the detectors over each example and keep the raw fused log-odds (pre-calibration).
+
+    Args:
+        examples: The examples.
+        registry: The signals to run; None for the default ones.
+        prior_ai: The prior probability of AI.
+
+    Returns:
+        One score per example.
+    """
     from .engine import default_registry
     from .ingest import context_from_text
 
@@ -75,7 +106,16 @@ def score_corpus(
 
 
 def ece(probs: Sequence[float], labels: Sequence[int], *, bins: int = 10) -> float:
-    """Expected Calibration Error: |confidence - accuracy| averaged over confidence bins."""
+    """Expected Calibration Error: |confidence - accuracy| averaged over confidence bins.
+
+    Args:
+        probs: Predicted probabilities of AI.
+        labels: The true labels.
+        bins: How many equal-width confidence bins.
+
+    Returns:
+        The error; NaN with no examples.
+    """
     n = len(probs)
     if n == 0:
         return math.nan
@@ -96,13 +136,30 @@ def ece(probs: Sequence[float], labels: Sequence[int], *, bins: int = 10) -> flo
 
 
 def brier(probs: Sequence[float], labels: Sequence[int]) -> float:
+    """The Brier score: the mean squared gap between probability and label.
+
+    Args:
+        probs: Predicted probabilities of AI.
+        labels: The true labels.
+
+    Returns:
+        The score; NaN with no examples.
+    """
     if not probs:
         return math.nan
     return sum((p - y) ** 2 for p, y in zip(probs, labels, strict=True)) / len(probs)
 
 
 def auroc(probs: Sequence[float], labels: Sequence[int]) -> float:
-    """Area under the ROC curve via average-rank (Mann-Whitney U), tie-aware."""
+    """Area under the ROC curve via average-rank (Mann-Whitney U), tie-aware.
+
+    Args:
+        probs: Predicted probabilities of AI.
+        labels: The true labels.
+
+    Returns:
+        The area; NaN unless both classes are present.
+    """
     data = sorted(zip(probs, labels, strict=True), key=lambda t: t[0])
     n = len(data)
     ranks = [0.0] * n
@@ -125,6 +182,26 @@ def auroc(probs: Sequence[float], labels: Sequence[int]) -> float:
 
 @dataclass(frozen=True)
 class EvalReport:
+    """How a calibration artifact performs on a labeled corpus.
+
+    Attributes:
+        n: Examples in the corpus.
+        n_ai: AI examples.
+        n_human: Human examples.
+        n_scored: Examples a signal applied to.
+        ece: Expected calibration error.
+        brier: Brier score.
+        auroc: Area under the ROC curve.
+        fpr: P(decision = ai | label = human), over all humans.
+        fnr: P(decision = human | label = ai).
+        abstention_rate: The share of examples the gate abstained on.
+        coverage_ai: Empirical conformal coverage of the ai class; NaN if the gate is not
+            conformal.
+        coverage_human: Empirical conformal coverage of the human class.
+        target_coverage: The coverage the gate promises.
+        fpr_by_group: The false-positive rate of each subgroup.
+        artifact_version: The evaluated artifact's version.
+    """
     n: int
     n_ai: int
     n_human: int
@@ -145,7 +222,16 @@ class EvalReport:
 def evaluate(
     scored: Sequence[Scored], artifact: CalibrationArtifact, *, prior_ai: float = 0.5
 ) -> EvalReport:
-    """Apply a fitted artifact to pre-scored examples and compute the report."""
+    """Apply a fitted artifact to pre-scored examples and compute the report.
+
+    Args:
+        scored: The scored examples.
+        artifact: The artifact to evaluate.
+        prior_ai: The prior the scores were computed at.
+
+    Returns:
+        The report.
+    """
     probs: list[float] = []
     prob_labels: list[int] = []
     decisions: list[tuple[Decision, int, str]] = []
@@ -210,6 +296,14 @@ def _gate_alpha(artifact: CalibrationArtifact) -> float:
 
 
 def format_report(report: EvalReport) -> str:
+    """Render an evaluation report as plain text for the terminal.
+
+    Args:
+        report: The report.
+
+    Returns:
+        The text.
+    """
     def pct(x: float) -> str:
         return "n/a" if math.isnan(x) else f"{x * 100:.1f}%"
 
@@ -236,6 +330,19 @@ def run_eval(
     artifact_path: str | Path | None = None,
     prior_ai: float = 0.5,
 ) -> EvalReport:
+    """Score a corpus and evaluate an artifact on it.
+
+    Scores at the artifact's fit-time prior when it records one, so the evaluation measures
+    the calibrated scale; otherwise at `prior_ai`.
+
+    Args:
+        corpus_path: The labeled JSONL corpus.
+        artifact_path: The artifact; None for the uncalibrated default.
+        prior_ai: The prior probability of AI, when the artifact records none.
+
+    Returns:
+        The report.
+    """
     artifact = (
         CalibrationArtifact.load(artifact_path) if artifact_path is not None else default_artifact()
     )

@@ -21,6 +21,13 @@ def raw_log_odds(evidence: Sequence[Evidence], *, prior_ai: float = 0.5) -> floa
 
     This is the raw score the calibrator and conformal gate are fit against (training/eval),
     kept separate from ``fuse`` so fitting never depends on a calibrator.
+
+    Args:
+        evidence: Every signal's evidence.
+        prior_ai: The prior probability of AI.
+
+    Returns:
+        The fused log-odds, or None.
     """
     applicable = [e for e in evidence if e.applicable]
     if not applicable:
@@ -29,10 +36,19 @@ def raw_log_odds(evidence: Sequence[Evidence], *, prior_ai: float = 0.5) -> floa
 
 
 def detect_conflicts(applicable: Sequence[Evidence]) -> list[str]:
-    """Flag opposite-sign CONCLUSIVE signals — e.g. C2PA 'camera capture' vs. a verified
-    AI watermark — plus any conflict a signal declared itself (a ``detail["conflict"]``
-    string, e.g. a tampered provenance chain). High-trust signals must never be silently
-    averaged against each other, and a conflict always forces ``abstain``."""
+    """Flag opposite-sign CONCLUSIVE signals, and any conflict a signal declared itself.
+
+    For example C2PA 'camera capture' against a verified AI watermark, or a
+    ``detail["conflict"]`` string such as a tampered provenance chain. High-trust signals
+    must never be silently averaged against each other, and a conflict always forces
+    ``abstain``.
+
+    Args:
+        applicable: The evidence of the signals that applied.
+
+    Returns:
+        One description per conflict.
+    """
     conflicts = [str(e.detail["conflict"]) for e in applicable if e.detail.get("conflict")]
     conclusive = [e for e in applicable if e.tier is SignalTier.CONCLUSIVE and e.reliability > 0.0]
     pos = [e.signal_id for e in conclusive if e.llr > 0.0]
@@ -59,6 +75,18 @@ def fuse(
 
     ``prior_ai`` is the base rate of AI content before any evidence (domain-configurable).
     ``alpha`` is the target error rate the abstention gate aims for.
+
+    Args:
+        evidence: Every signal's evidence.
+        modality: The input's modality.
+        engine_version: The version to stamp into the verdict.
+        prior_ai: The prior probability of AI.
+        alpha: The target error rate.
+        calibrator: The calibrator; None for the uncalibrated default.
+        gate: The abstention gate; None for the dead-band default.
+
+    Returns:
+        The verdict.
     """
     active_calibrator: Calibrator = calibrator or IdentityCalibrator()
     active_gate: ConformalGate = gate or DeadbandGate()
