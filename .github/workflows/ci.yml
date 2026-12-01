@@ -30,6 +30,9 @@ jobs:
       - name: Lint
         run: ruff check .
 
+      - name: Docstrings
+        run: pydoclint src
+
       - name: Typecheck
         run: mypy src tests
 

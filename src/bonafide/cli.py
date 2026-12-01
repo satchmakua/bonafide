@@ -11,6 +11,11 @@ from .calibration import CalibrationArtifact
 from .engine import detect_file, detect_text
 from .report import format_verdict
 
+# A command's docstring is its --help text. Typer cuts that text at a form feed (\f),
+# so each command's Args and Raises sections sit after one, out of --help. A raw
+# string can't hold a form feed (hence `noqa: D301`). In a one-paragraph docstring
+# a blank line before the form feed would show as an empty paragraph, so it sits
+# right under the summary, which Ruff then reads as one with it (hence D205, D415).
 app = typer.Typer(
     add_completion=False,
     help="Bonafide - calibrated, provenance-first AI-content detection.",
@@ -33,7 +38,17 @@ def detect(
     ),
     as_json: bool = typer.Option(False, "--json", help="Emit the raw Verdict as JSON."),
 ) -> None:
-    """Analyze SOURCE and print a calibrated verdict with its evidence trail."""
+    """Analyze SOURCE and print a calibrated verdict with its evidence trail.
+    \f
+
+    Args:
+        source: Path to a file to analyze (or raw text with --text).
+        text: Treat SOURCE as raw text, not a path.
+        prior: Prior probability of AI, in (0, 1).
+        alpha: Target error rate for the abstention gate.
+        calibration: Path to a fitted calibration artifact (JSON).
+        as_json: Emit the raw Verdict as JSON.
+    """  # noqa: D205, D301, D415
     artifact = CalibrationArtifact.load(calibration) if calibration is not None else None
     if text or not Path(source).is_file():
         verdict = detect_text(source, prior_ai=prior, alpha=alpha, calibration=artifact)
@@ -56,7 +71,20 @@ def fit(
     alpha: float = typer.Option(0.1, help="Target error rate for the conformal gate."),
     prior: float = typer.Option(0.5, help="Prior probability of AI, in (0, 1)."),
 ) -> None:
-    """Fit a calibration + abstention artifact from a labeled corpus and write it to disk."""
+    """Fit a calibration + abstention artifact from a labeled corpus and write it to disk.
+    \f
+
+    Args:
+        corpus: Labeled JSONL corpus: {text, label, group?}.
+        out: Artifact output path.
+        method: Calibration method: isotonic | platt.
+        alpha: Target error rate for the conformal gate.
+        prior: Prior probability of AI, in (0, 1).
+
+    Raises:
+        typer.BadParameter: If no example produced an applicable signal, or the fit fails (a
+            one-class corpus, an unknown method).
+    """  # noqa: D205, D301, D415
     from .eval import load_corpus, score_corpus
     from .training import fit_artifact
 
@@ -89,7 +117,14 @@ def eval_cmd(
     ),
     prior: float = typer.Option(0.5, help="Prior probability of AI, in (0, 1)."),
 ) -> None:
-    """Evaluate calibration + decisions on a labeled corpus (ECE, FPR, coverage, ...)."""
+    """Evaluate calibration + decisions on a labeled corpus (ECE, FPR, coverage, ...).
+    \f
+
+    Args:
+        corpus: Labeled JSONL corpus: {text, label, group?}.
+        calibration: Fitted artifact to evaluate (default: uncalibrated).
+        prior: Prior probability of AI, in (0, 1).
+    """  # noqa: D205, D301, D415
     from .eval import format_report, run_eval
 
     report = run_eval(corpus, artifact_path=calibration, prior_ai=prior)
@@ -97,6 +132,7 @@ def eval_cmd(
 
 
 def main() -> None:
+    """Run the CLI."""
     app()
 
 

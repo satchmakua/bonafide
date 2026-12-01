@@ -30,13 +30,27 @@ INF = float("inf")
 
 
 def logit(p: float) -> float:
-    """Inverse sigmoid, clamped away from 0/1 to keep the log-odds finite."""
+    """Inverse sigmoid, clamped away from 0/1 to keep the log-odds finite.
+
+    Args:
+        p: A probability.
+
+    Returns:
+        Its log-odds.
+    """
     p = min(max(p, 1e-6), 1.0 - 1e-6)
     return math.log(p / (1.0 - p))
 
 
 def sigmoid(x: float) -> float:
-    """Numerically stable logistic function."""
+    """Numerically stable logistic function.
+
+    Args:
+        x: A log-odds.
+
+    Returns:
+        Its probability.
+    """
     if x >= 0.0:
         return 1.0 / (1.0 + math.exp(-x))
     z = math.exp(x)
@@ -48,6 +62,12 @@ def _encode_threshold(value: float) -> float | None:
 
     ``json.dumps`` would otherwise emit the bare token ``Infinity``, which Python accepts but is
     invalid per the JSON spec and rejected by strict parsers (jq, other languages, validators).
+
+    Args:
+        value: A fitted threshold.
+
+    Returns:
+        The threshold, or None for +inf.
     """
     return None if math.isinf(value) else value
 
@@ -57,7 +77,16 @@ def _decode_threshold(value: float | None) -> float:
 
 
 def _interp(x: float, xs: tuple[float, ...], ys: tuple[float, ...]) -> float:
-    """Piecewise-linear interpolation over a sorted table, clamped at both ends."""
+    """Piecewise-linear interpolation over a sorted table, clamped at both ends.
+
+    Args:
+        x: Where to read the table.
+        xs: The table's sorted breakpoints.
+        ys: The value at each breakpoint.
+
+    Returns:
+        The interpolated value.
+    """
     if x <= xs[0]:
         return ys[0]
     if x >= xs[-1]:
@@ -73,29 +102,82 @@ class Calibrator(Protocol):
     """Maps a fused log-odds to a calibrated probability + an interval."""
 
     @property
-    def version(self) -> str: ...
+    def version(self) -> str:
+        """The calibrator's version, stamped into every Verdict."""
+        ...
 
-    def probability(self, log_odds: float) -> float: ...
+    def probability(self, log_odds: float) -> float:
+        """Map a fused log-odds to a calibrated probability of AI.
 
-    def interval(self, log_odds: float) -> tuple[float, float]: ...
+        Args:
+            log_odds: The fused log-odds.
 
-    def to_dict(self) -> dict[str, Any]: ...
+        Returns:
+            The probability.
+        """
+        ...
+
+    def interval(self, log_odds: float) -> tuple[float, float]:
+        """Map a fused log-odds to an interval around its calibrated probability.
+
+        Args:
+            log_odds: The fused log-odds.
+
+        Returns:
+            The interval's low and high probabilities.
+        """
+        ...
+
+    def to_dict(self) -> dict[str, Any]:
+        """The calibrator as JSON-ready data, for a calibration artifact.
+
+        Returns:
+            Its kind and fitted parameters.
+        """
+        ...
 
 
 class ConformalGate(Protocol):
     """Decides ai / human / abstain from a fused log-odds at a target error rate ``alpha``."""
 
     @property
-    def version(self) -> str: ...
-
-    def decide(self, log_odds: float, alpha: float) -> Decision: ...
-
-    def coverage(self, alpha: float) -> float:
-        """The coverage the gate actually delivers — from the gate, never the runtime alpha, so
-        a reported guarantee can never overstate what the gate enforces."""
+    def version(self) -> str:
+        """The gate's version, stamped into every Verdict."""
         ...
 
-    def to_dict(self) -> dict[str, Any]: ...
+    def decide(self, log_odds: float, alpha: float) -> Decision:
+        """Decide ai, human or abstain for a fused log-odds.
+
+        Args:
+            log_odds: The fused log-odds.
+            alpha: The target error rate; a fitted gate uses the one it was fit at.
+
+        Returns:
+            The decision.
+        """
+        ...
+
+    def coverage(self, alpha: float) -> float:
+        """The coverage the gate actually delivers.
+
+        It comes from the gate, never the runtime alpha, so a reported guarantee can never
+        overstate what the gate enforces.
+
+        Args:
+            alpha: The runtime target error rate.
+
+        Returns:
+            The coverage, as a probability.
+        """
+        ...
+
+    def to_dict(self) -> dict[str, Any]:
+        """The gate as JSON-ready data, for a calibration artifact.
+
+        Returns:
+            Its kind and fitted parameters.
+        """
+        ...
 
 
 # --- Calibrators ---------------------------------------------------------------------------
@@ -107,18 +189,43 @@ class IdentityCalibrator:
 
     Honest but uncalibrated — used until a fitted calibrator is available. The engine falls
     back to this whenever no calibration artifact is loaded.
+
+    Attributes:
+        ci_margin: Half the interval's width, in log-odds.
+        version: The calibrator's version.
     """
 
     ci_margin: float = 1.0
     version: str = "identity-v0"
 
     def probability(self, log_odds: float) -> float:
+        """The logistic of the log-odds, uncalibrated.
+
+        Args:
+            log_odds: The fused log-odds.
+
+        Returns:
+            The probability.
+        """
         return sigmoid(log_odds)
 
     def interval(self, log_odds: float) -> tuple[float, float]:
+        """The logistic of the log-odds `ci_margin` either side.
+
+        Args:
+            log_odds: The fused log-odds.
+
+        Returns:
+            The interval's low and high probabilities.
+        """
         return (sigmoid(log_odds - self.ci_margin), sigmoid(log_odds + self.ci_margin))
 
     def to_dict(self) -> dict[str, Any]:
+        """The calibrator as JSON-ready data.
+
+        Returns:
+            Its kind, margin and version.
+        """
         return {"kind": "identity", "ci_margin": self.ci_margin, "version": self.version}
 
 
@@ -128,6 +235,12 @@ class PlattCalibrator:
 
     Fit by ``training.fit_platt``. ``ci_halfwidth`` is a residual spread (in the scaled-logit
     space) used to report an interval around the point estimate.
+
+    Attributes:
+        a: The fitted slope.
+        b: The fitted bias.
+        ci_halfwidth: The interval's half-width, in scaled log-odds.
+        version: The calibrator's version.
     """
 
     a: float
@@ -136,13 +249,34 @@ class PlattCalibrator:
     version: str = "platt-v1"
 
     def probability(self, log_odds: float) -> float:
+        """The logistic of the scaled log-odds.
+
+        Args:
+            log_odds: The fused log-odds.
+
+        Returns:
+            The probability.
+        """
         return sigmoid(self.a * log_odds + self.b)
 
     def interval(self, log_odds: float) -> tuple[float, float]:
+        """The logistic of the scaled log-odds `ci_halfwidth` either side.
+
+        Args:
+            log_odds: The fused log-odds.
+
+        Returns:
+            The interval's low and high probabilities.
+        """
         center = self.a * log_odds + self.b
         return (sigmoid(center - self.ci_halfwidth), sigmoid(center + self.ci_halfwidth))
 
     def to_dict(self) -> dict[str, Any]:
+        """The calibrator as JSON-ready data.
+
+        Returns:
+            Its kind, fitted parameters and version.
+        """
         return {
             "kind": "platt",
             "a": self.a,
@@ -159,6 +293,12 @@ class IsotonicCalibrator:
     ``xs`` are sorted log-odds breakpoints, ``ys`` the calibrated probabilities (non-decreasing).
     Fit by ``training.fit_isotonic`` (pool-adjacent-violators). Inference is a pure-Python
     interpolation, so no numpy is needed at runtime.
+
+    Attributes:
+        xs: The sorted log-odds breakpoints.
+        ys: The calibrated probability at each breakpoint, non-decreasing.
+        ci_halfwidth: The interval's half-width, in log-odds.
+        version: The calibrator's version.
     """
 
     xs: tuple[float, ...]
@@ -167,15 +307,36 @@ class IsotonicCalibrator:
     version: str = "isotonic-v1"
 
     def probability(self, log_odds: float) -> float:
+        """Read the calibrated probability off the table.
+
+        Args:
+            log_odds: The fused log-odds.
+
+        Returns:
+            The probability.
+        """
         return _interp(log_odds, self.xs, self.ys)
 
     def interval(self, log_odds: float) -> tuple[float, float]:
+        """Read the table `ci_halfwidth` either side of the log-odds.
+
+        Args:
+            log_odds: The fused log-odds.
+
+        Returns:
+            The interval's low and high probabilities.
+        """
         return (
             _interp(log_odds - self.ci_halfwidth, self.xs, self.ys),
             _interp(log_odds + self.ci_halfwidth, self.xs, self.ys),
         )
 
     def to_dict(self) -> dict[str, Any]:
+        """The calibrator as JSON-ready data.
+
+        Returns:
+            Its kind, table and version.
+        """
         return {
             "kind": "isotonic",
             "xs": list(self.xs),
@@ -186,6 +347,17 @@ class IsotonicCalibrator:
 
 
 def calibrator_from_dict(data: dict[str, Any]) -> Calibrator:
+    """Rebuild a calibrator from its `to_dict` data.
+
+    Args:
+        data: The data, with its ``kind``.
+
+    Returns:
+        The calibrator.
+
+    Raises:
+        ValueError: If the kind is unknown.
+    """
     kind = data["kind"]
     if kind == "identity":
         return IdentityCalibrator(ci_margin=data["ci_margin"], version=data["version"])
@@ -212,20 +384,46 @@ class DeadbandGate:
 
     Honest (it abstains on weak evidence) but with no coverage guarantee. Replaced by
     ``SplitConformalGate`` once a calibration set is available.
+
+    Attributes:
+        deadband: The half-width of the band, in log-odds.
+        version: The gate's version.
     """
 
     deadband: float = 1.0
     version: str = "deadband-v0"
 
     def decide(self, log_odds: float, alpha: float) -> Decision:
+        """Abstain inside the band; otherwise the sign decides.
+
+        Args:
+            log_odds: The fused log-odds.
+            alpha: Not used: the band is fixed.
+
+        Returns:
+            The decision.
+        """
         if abs(log_odds) < self.deadband:
             return "abstain"
         return "ai" if log_odds > 0.0 else "human"
 
     def coverage(self, alpha: float) -> float:
+        """The nominal coverage ``1 - alpha``: this gate carries no formal guarantee.
+
+        Args:
+            alpha: The runtime target error rate.
+
+        Returns:
+            The nominal coverage.
+        """
         return 1.0 - alpha  # a nominal target only — this gate carries no formal guarantee
 
     def to_dict(self) -> dict[str, Any]:
+        """The gate as JSON-ready data.
+
+        Returns:
+            Its kind, band and version.
+        """
         return {"kind": "deadband", "deadband": self.deadband, "version": self.version}
 
 
@@ -242,6 +440,12 @@ class SplitConformalGate:
 
     A singleton set yields that label; an ambiguous ({ai, human}) or empty set yields abstain.
     Guarantee (exchangeability): for each class, P(true label in C) >= 1 - alpha.
+
+    Attributes:
+        q_ai: The fitted quantile of the ai class's nonconformity.
+        q_human: The fitted quantile of the human class's nonconformity.
+        alpha: The error rate the gate was fit at.
+        version: The gate's version.
     """
 
     q_ai: float
@@ -250,7 +454,14 @@ class SplitConformalGate:
     version: str = "split-conformal-v1"
 
     def predict_set(self, log_odds: float) -> frozenset[str]:
-        """The conformal prediction set — the classes whose nonconformity is within tolerance."""
+        """The conformal prediction set — the classes whose nonconformity is within tolerance.
+
+        Args:
+            log_odds: The fused log-odds.
+
+        Returns:
+            The classes in the set: ai, human, both or neither.
+        """
         members = set()
         if -log_odds <= self.q_ai:
             members.add("ai")
@@ -259,6 +470,15 @@ class SplitConformalGate:
         return frozenset(members)
 
     def decide(self, log_odds: float, alpha: float) -> Decision:
+        """Decide from the prediction set: a singleton decides, anything else abstains.
+
+        Args:
+            log_odds: The fused log-odds.
+            alpha: Not used: the gate keeps the alpha it was fit at.
+
+        Returns:
+            The decision.
+        """
         members = self.predict_set(log_odds)
         if members == {"ai"}:
             return "ai"
@@ -269,9 +489,22 @@ class SplitConformalGate:
     def coverage(self, alpha: float) -> float:
         # The guarantee is baked into the fitted thresholds at self.alpha; the runtime alpha is
         # irrelevant (decide ignores it too), so reporting 1 - self.alpha can never overstate it.
+        """The coverage the gate was fit to: ``1 - alpha`` at its own alpha.
+
+        Args:
+            alpha: Not used, so the guarantee is never overstated.
+
+        Returns:
+            The coverage.
+        """
         return 1.0 - self.alpha
 
     def to_dict(self) -> dict[str, Any]:
+        """The gate as JSON-ready data, +inf thresholds as null.
+
+        Returns:
+            Its kind, thresholds, alpha and version.
+        """
         return {
             "kind": "split-conformal",
             "q_ai": _encode_threshold(self.q_ai),
@@ -282,6 +515,17 @@ class SplitConformalGate:
 
 
 def gate_from_dict(data: dict[str, Any]) -> ConformalGate:
+    """Rebuild a gate from its `to_dict` data.
+
+    Args:
+        data: The data, with its ``kind``.
+
+    Returns:
+        The gate.
+
+    Raises:
+        ValueError: If the kind is unknown.
+    """
     kind = data["kind"]
     if kind == "deadband":
         return DeadbandGate(deadband=data["deadband"], version=data["version"])
@@ -305,6 +549,11 @@ class CalibrationArtifact:
     Saved to / loaded from a single JSON file. The ``fingerprint`` is a content hash of the
     fitted parameters, stamped into the engine version so two runs with different calibration
     can never look identical.
+
+    Attributes:
+        calibrator: Maps log-odds to probabilities.
+        gate: Decides ai, human or abstain.
+        meta: Provenance: the corpus, the prior it was fit at, and the like.
     """
 
     calibrator: Calibrator
@@ -321,6 +570,7 @@ class CalibrationArtifact:
     def fingerprint(self) -> str:
         # Prior is included: the same calibrator/gate fit at a different prior is a different
         # calibration (the log-odds scale shifts), so it must get a distinct fingerprint.
+        """A 12-hex content hash of the fitted calibrator, gate and prior."""
         payload = json.dumps(
             {
                 "calibrator": self.calibrator.to_dict(),
@@ -333,9 +583,15 @@ class CalibrationArtifact:
 
     @property
     def version(self) -> str:
+        """The calibrator's and gate's versions plus the fingerprint, for the engine version."""
         return f"{self.calibrator.version}+{self.gate.version}+fit/{self.fingerprint}"
 
     def to_dict(self) -> dict[str, Any]:
+        """The artifact as JSON-ready data, with the version of Bonafide that wrote it.
+
+        Returns:
+            The data.
+        """
         return {
             "bonafide_version": __version__,
             "calibrator": self.calibrator.to_dict(),
@@ -345,6 +601,14 @@ class CalibrationArtifact:
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> CalibrationArtifact:
+        """Rebuild an artifact from its `to_dict` data.
+
+        Args:
+            data: The data.
+
+        Returns:
+            The artifact.
+        """
         return cls(
             calibrator=calibrator_from_dict(data["calibrator"]),
             gate=gate_from_dict(data["gate"]),
@@ -352,15 +616,32 @@ class CalibrationArtifact:
         )
 
     def save(self, path: str | Path) -> None:
+        """Write the artifact as JSON.
+
+        Args:
+            path: Where to write.
+        """
         Path(path).write_text(json.dumps(self.to_dict(), indent=2), encoding="utf-8")
 
     @classmethod
     def load(cls, path: str | Path) -> CalibrationArtifact:
+        """Read an artifact written by `save`.
+
+        Args:
+            path: The JSON file.
+
+        Returns:
+            The artifact.
+        """
         return cls.from_dict(json.loads(Path(path).read_text(encoding="utf-8")))
 
 
 def default_artifact() -> CalibrationArtifact:
-    """The uncalibrated fallback used until a fitted artifact is trained and shipped."""
+    """The uncalibrated fallback used until a fitted artifact is trained and shipped.
+
+    Returns:
+        The identity calibrator with the dead-band gate.
+    """
     return CalibrationArtifact(
         calibrator=IdentityCalibrator(),
         gate=DeadbandGate(),

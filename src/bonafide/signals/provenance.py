@@ -111,12 +111,26 @@ _NO_MARKER_NOTE = (
 
 
 def _dst_key(uri: str) -> str:
-    """The vocabulary term of a digitalSourceType URI (its last path segment)."""
+    """The vocabulary term of a digitalSourceType URI (its last path segment).
+
+    Args:
+        uri: The URI.
+
+    Returns:
+        The term.
+    """
     return uri.rstrip("/").rsplit("/", 1)[-1]
 
 
 def _normalize_generator(name: str) -> str:
-    """Lowercase and treat underscores as spaces ("Adobe_Firefly/1.0" -> "adobe firefly/1.0")."""
+    """Lowercase and treat underscores as spaces ("Adobe_Firefly/1.0" -> "adobe firefly/1.0").
+
+    Args:
+        name: A generator name.
+
+    Returns:
+        The normalized name.
+    """
     return name.lower().replace("_", " ")
 
 
@@ -127,7 +141,14 @@ def _bundled(name: str) -> str:
 
 
 def _fingerprint(*parts: str) -> str:
-    """Short content hash of the trust material, so a Verdict pins the lists that produced it."""
+    """Short content hash of the trust material, so a Verdict pins the lists that produced it.
+
+    Args:
+        *parts: The trust material.
+
+    Returns:
+        The hash.
+    """
     digest = hashlib.sha256()
     for part in parts:
         digest.update(part.encode("utf-8"))
@@ -136,7 +157,14 @@ def _fingerprint(*parts: str) -> str:
 
 
 def _collect_actions(manifest: dict[str, Any]) -> list[dict[str, Any]]:
-    """All action dicts from every c2pa.actions(.v2) assertion in one manifest."""
+    """All action dicts from every c2pa.actions(.v2) assertion in one manifest.
+
+    Args:
+        manifest: The manifest.
+
+    Returns:
+        The actions.
+    """
     actions: list[dict[str, Any]] = []
     assertions = manifest.get("assertions")
     for assertion in assertions if isinstance(assertions, list) else []:
@@ -151,7 +179,15 @@ def _collect_actions(manifest: dict[str, Any]) -> list[dict[str, Any]]:
 
 
 def _collect_generators(manifest: dict[str, Any], actions: list[dict[str, Any]]) -> list[str]:
-    """Every generator/agent name string in one manifest (v1 + v2 shapes)."""
+    """Every generator/agent name string in one manifest (v1 + v2 shapes).
+
+    Args:
+        manifest: The manifest.
+        actions: Its actions, from `_collect_actions`.
+
+    Returns:
+        The names.
+    """
     names: list[str] = []
     info_list = manifest.get("claim_generator_info")
     for info in info_list if isinstance(info_list, list) else []:
@@ -183,6 +219,14 @@ def reliability_for(*, validation_state: str, llr: float, basis_on_active: bool)
     A claim earns full reliability only when the trusted signer of the *active* manifest is the
     one making it. Otherwise an AI claim is still strong (statement against interest) while a
     capture/human claim counts for zero (the canonical C2PA spoof).
+
+    Args:
+        validation_state: The store's validation state.
+        llr: The claim's log-likelihood ratio: its direction.
+        basis_on_active: Whether the claim comes from the active manifest.
+
+    Returns:
+        The reliability, 0 to 1.
     """
     if validation_state == "Invalid":
         return 0.0
@@ -199,6 +243,12 @@ def classify_store(store: dict[str, Any]) -> tuple[float, str | None, dict[str, 
     Walks EVERY manifest in the store (not just the active one) because AI-origin evidence
     often lives in an ingredient manifest after an edit — and records *which* manifest the
     winning claim came from, so ``analyze`` can tell vouched claims from laundered ones.
+
+    Args:
+        store: The manifest store, as JSON.
+
+    Returns:
+        The log-likelihood ratio, the basis of the winning claim (if any), and the detail.
     """
     raw = store.get("manifests")
     manifests: dict[str, Any] = raw if isinstance(raw, dict) else {}
@@ -267,7 +317,22 @@ def classify_store(store: dict[str, Any]) -> tuple[float, str | None, dict[str, 
 
 
 class C2paSignal:
-    """Verify Content Credentials and turn the *claims* + *signer trust* into Evidence."""
+    """Verify Content Credentials and turn the *claims* + *signer trust* into Evidence.
+
+    The trust material is fingerprinted into ``version``, so a Verdict pins the exact
+    lists that produced it — refreshing the bundled PEMs changes the recorded version.
+
+    Args:
+        trust_anchors_pem: The trust anchors, as PEM. None loads the bundled CAI +
+            C2PA-conformance lists; a PEM string replaces them (used in tests and by orgs
+            with private anchors).
+
+    Attributes:
+        id: The signal's id.
+        modalities: Images only.
+        tier: Conclusive.
+        version: The signal's version, with the trust material's fingerprint.
+    """
 
     id = "c2pa.manifest"
     modalities = frozenset({Modality.IMAGE})
@@ -275,12 +340,6 @@ class C2paSignal:
     version: str
 
     def __init__(self, trust_anchors_pem: str | None = None) -> None:
-        """``trust_anchors_pem=None`` loads the bundled CAI + C2PA-conformance lists;
-        passing a PEM string replaces them (used in tests and by orgs with private anchors).
-
-        The trust material is fingerprinted into ``version``, so a Verdict pins the exact
-        lists that produced it — refreshing the bundled PEMs changes the recorded version.
-        """
         if trust_anchors_pem is None:
             anchors = _bundled("anchors.pem") + "\n" + _bundled("c2pa-trust-list.pem")
             allowed, config = _bundled("allowed.sha256.txt"), _bundled("store.cfg")
@@ -325,9 +384,28 @@ class C2paSignal:
         return None
 
     def applies_to(self, ctx: InputContext) -> bool:
+        """Apply to images with a path or bytes to read.
+
+        Args:
+            ctx: The input.
+
+        Returns:
+            Whether it applies.
+        """
         return ctx.modality in self.modalities and (ctx.path is not None or ctx.data is not None)
 
     def analyze(self, ctx: InputContext) -> Evidence:
+        """Verify the asset's Content Credentials and score its claims by the signer's trust.
+
+        An asset with no manifest, or one that can't be read, is not applicable: absence is not
+        evidence.
+
+        Args:
+            ctx: The input.
+
+        Returns:
+            The evidence.
+        """
         try:
             reader = self._open_reader(ctx)
             if reader is None:  # no JUMBF data in the asset — absence is not evidence

@@ -22,16 +22,38 @@ _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 
 
 def _safe(value: object) -> str:
-    """Escape control characters (newlines, ANSI, NUL) in an untrusted value."""
+    """Escape control characters (newlines, ANSI, NUL) in an untrusted value.
+
+    Args:
+        value: The value.
+
+    Returns:
+        Its printable form.
+    """
     return _CONTROL.sub(lambda m: f"\\x{ord(m.group()):02x}", str(value))
 
 
 def _ascii(text: str) -> str:
-    """Force ASCII losslessly — 'DALL·E' renders as 'DALL\\xb7E' rather than crashing."""
+    r"""Force ASCII losslessly — 'DALL·E' renders as 'DALL\xb7E' rather than crashing.
+
+    Args:
+        text: The text.
+
+    Returns:
+        The text in ASCII.
+    """
     return text.encode("ascii", "backslashreplace").decode("ascii")
 
 
 def format_verdict(verdict: Verdict) -> str:
+    """Render a verdict and its evidence trail as plain text for the terminal.
+
+    Args:
+        verdict: The verdict.
+
+    Returns:
+        The text, ASCII only.
+    """
     lo, hi = verdict.ci
     lines = [
         f"Bonafide verdict: {verdict.p_ai * 100:.0f}% AI-generated "
