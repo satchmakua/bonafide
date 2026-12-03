@@ -4,9 +4,9 @@ The text profile and calibration that ship in `src/bonafide/signals/data/text/` 
 Dec 2, 2026. This page gives their results on text the fit never saw, and the commands that
 rebuild them.
 
-- **Profile** `PROFILE_FINGERPRINT`: Binoculars and Fast-DetectGPT over SmolLM2-360M
+- **Profile** `cd14c0351ec4`: Binoculars and Fast-DetectGPT over SmolLM2-360M
   (observer) and SmolLM2-360M-Instruct (performer), fitted on the `train` split.
-- **Calibration** `CALIBRATION_VERSION`: isotonic, with a conformal gate at α = 0.01, fitted
+- **Calibration** `isotonic-v2+split-conformal-v1+fit/d5f115601050`: isotonic, with a conformal gate at α = 0.01, fitted
   on the `calibration` split at a prior of 0.5.
 
 ## Results

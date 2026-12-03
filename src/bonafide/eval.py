@@ -54,13 +54,13 @@ class Example:
             by: ``group``, ``split``, or the name of a ``meta`` field.
 
         Returns:
-            The group; ``unknown`` if the example lacks that field.
+            The group; ``unknown`` if the example lacks that field or leaves it empty.
         """
         if by == "group":
             return self.group
         if by == "split":
             return self.split or "unknown"
-        return str(self.meta.get(by, "unknown"))
+        return str(self.meta.get(by) or "unknown")
 
 
 @dataclass(frozen=True)

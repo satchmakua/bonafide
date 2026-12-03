@@ -12,6 +12,7 @@ from bonafide import CalibrationArtifact, detect_text
 from bonafide.calibration import PlattCalibrator, SplitConformalGate, sigmoid
 from bonafide.engine import fitted_signals
 from bonafide.eval import (
+    Example,
     Scored,
     auroc,
     brier,
@@ -105,6 +106,15 @@ def test_end_to_end_fit_eval_and_detect(tmp_path: Path) -> None:
     assert report.coverage_ai >= 0.8 and report.coverage_human >= 0.8
     assert set(report.groups) == {"short", "long"}
     assert "by group:" in format_report(report)
+
+
+def test_a_missing_or_empty_field_groups_as_unknown() -> None:
+    # Human rows of RAID leave the generator's fields, such as `decoding`, empty.
+    human = Example(text="t", label=0, split="test", meta={"decoding": "", "domain": "news"})
+    assert human.key("decoding") == "unknown"
+    assert human.key("attack") == "unknown"
+    assert human.key("domain") == "news"
+    assert Example(text="t", label=1).key("split") == "unknown"
 
 
 def test_bom_prefixed_corpus_loads(tmp_path: Path) -> None:
