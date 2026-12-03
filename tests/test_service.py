@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 from fastapi.testclient import TestClient
 
 from bonafide.service import app as service_app
 from bonafide.service.app import app
+from textkit import word_calibration, word_profile
 
 client = TestClient(app)
 
@@ -22,10 +25,52 @@ def test_healthz() -> None:
     assert r.json()["status"] == "ok"
 
 
-def test_signals_lists_the_lexical_signal() -> None:
-    r = client.get("/signals")
-    assert r.status_code == 200
-    assert any(s["id"] == "lexical-heuristic" for s in r.json())
+def test_signals_lists_the_text_detectors_of_the_active_profile(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    # The suite runs with no text profile: no text detector is listed.
+    assert not any(s["id"] == "binoculars" for s in client.get("/signals").json())
+    path = tmp_path / "profile.json"
+    word_profile().save(path)
+    monkeypatch.setenv("BONAFIDE_TEXT_PROFILE", str(path))
+    listed = {s["id"]: s for s in client.get("/signals").json()}
+    for detector in ("binoculars", "fast-detectgpt"):
+        assert listed[detector]["tier"] == "weak"
+        assert listed[detector]["modalities"] == ["text"]
+        assert listed[detector]["version"].startswith(f"{detector}-v1+words@")
+
+
+def test_calibration_reports_what_each_kind_of_input_is_judged_with(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    body = client.get("/calibration").json()
+    assert body["text"]["fitted"] is False and body["text"]["coverage"] is None
+    assert body["image"]["fitted"] is False
+    profile = tmp_path / "profile.json"
+    word_profile().save(profile)
+    calibration = tmp_path / "calibration.json"
+    word_calibration().save(calibration)
+    monkeypatch.setenv("BONAFIDE_TEXT_PROFILE", str(profile))
+    monkeypatch.setenv("BONAFIDE_CALIBRATION", str(calibration))
+    body = client.get("/calibration").json()
+    assert body["text"]["fitted"] is True
+    assert body["text"]["coverage"] == pytest.approx(0.9)
+    assert body["text"]["prior_ai"] == 0.5
+    assert body["text"]["engine"].endswith(f"+cal-{word_calibration().version}")
+    assert body["image"]["fitted"] is False  # a text calibration is never offered to images
+
+
+def test_a_calibration_that_does_not_fit_is_a_server_error(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    # Fitted on the word profile's detectors, named while none are running.
+    calibration = tmp_path / "calibration.json"
+    word_calibration().save(calibration)
+    monkeypatch.setenv("BONAFIDE_CALIBRATION", str(calibration))
+    assert client.get("/calibration").status_code == 500
+    r = client.post("/detect", data={"text": LONG_TEXT})
+    assert r.status_code == 500
+    assert "does not fit" in r.json()["detail"]
 
 
 def test_detect_text_form_returns_a_verdict() -> None:

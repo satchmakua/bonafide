@@ -13,7 +13,8 @@ keywords = ["ai-detection", "deepfake", "c2pa", "provenance", "content-authentic
 dynamic = ["version"]
 
 # --- Core deps: pure-Python, fast to install. Everything heavy (ML models,
-#     provenance, calibration) is an optional extra so the core engine + API stay lean.
+#     provenance) is an optional extra so the core engine + API stay lean. Calibration,
+#     conformal abstention and the eval harness are pure stdlib and need no extra.
 #     Versions verified against PyPI 2026-07-08. ---
 dependencies = [
   "pydantic>=2.11,<3",
@@ -29,14 +30,11 @@ dependencies = [
 # untrusted ingredient now reads "Invalid"), which breaks the laundering-defense test. M1 was
 # built + verified against 0.36; re-verify the security tests before lifting this bound.
 provenance = ["c2pa-python>=0.36,<0.37"]
-# M2 — calibration + conformal abstention.
-calibrate = ["numpy>=2.1", "scikit-learn>=1.5", "mapie>=0.9"]
-# M2 — zero-shot text detector ensemble + SynthID-Text (needs transformers>=4.46).
-text = ["torch>=2.2", "transformers>=4.46", "numpy>=2.1"]
-# M3 — image forensic detectors.
-image = ["torch>=2.2", "pillow>=10.4", "numpy>=2.1"]
-# M4 — Claude-rendered evidence reports (narrator only, never a detector).
-explain = ["anthropic>=0.40"]
+# M2 — the zero-shot text detectors (Binoculars, Fast-DetectGPT) and the SynthID-Text
+# reader: the runtime for the two scoring language models. Floors are the versions the
+# detectors were fitted and tested with (2026-12-02); `from_pretrained(dtype=...)` and the
+# SynthID processor's interface are checked against them.
+text = ["torch>=2.11,<3", "transformers>=5.25,<6", "huggingface-hub>=2.5,<3"]
 # `cryptography` builds throwaway cert chains so tests can exercise trusted-vs-untrusted
 # signers (the C2PA ingredient-laundering defense) without touching a real trust list.
 dev = [
@@ -47,7 +45,7 @@ dev = [
     "pydoclint>=0.12,<0.13",
     "cryptography>=43",
 ]
-all = ["bonafide[provenance,calibrate,text,image,explain]"]
+all = ["bonafide[provenance,text]"]
 
 [project.scripts]
 bonafide = "bonafide.cli:main"
@@ -61,10 +59,21 @@ path = "src/bonafide/_version.py"
 [tool.hatch.build.targets.wheel]
 packages = ["src/bonafide"]
 
+# On Windows, PyPI's PyTorch wheel is CPU-only. Under uv, take the CUDA 12.8 build there,
+# so an NVIDIA GPU is used when there is one (the build also runs on a CPU). Linux wheels
+# on PyPI already carry CUDA, and macOS has none. pip ignores this table.
+[tool.uv.sources]
+torch = [{ index = "pytorch-cu128", marker = "sys_platform == 'win32'" }]
+
+[[tool.uv.index]]
+name = "pytorch-cu128"
+url = "https://download.pytorch.org/whl/cu128"
+explicit = true
+
 [tool.ruff]
 line-length = 100
 target-version = "py311"
-src = ["src", "tests"]
+src = ["src", "tests", "scripts"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B", "SIM", "C4", "RUF", "D"]
@@ -85,12 +94,25 @@ extend-immutable-calls = ["typer.Option", "typer.Argument"]
 [tool.mypy]
 python_version = "3.11"
 strict = true
-files = ["src", "tests"]
+files = ["src", "tests", "scripts"]
 plugins = ["pydantic.mypy"]
 
 [[tool.mypy.overrides]]
 module = "c2pa"
 ignore_missing_imports = true  # ships no py.typed marker; treat as Any at the boundary
+
+# The [text] extra's libraries are treated as Any at the boundary whether or not they are
+# installed, so the type check gives the same answer with and without the extra (and does
+# not spend minutes walking PyTorch's own sources).
+[[tool.mypy.overrides]]
+module = [
+    "torch", "torch.*",
+    "transformers", "transformers.*",
+    "huggingface_hub", "huggingface_hub.*",
+    "tokenizers", "tokenizers.*",
+]
+ignore_missing_imports = true
+follow_imports = "skip"
 
 # Docstrings must match the signatures: every argument, return, yield and raised
 # exception documented, types left to the annotations.

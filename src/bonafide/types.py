@@ -99,6 +99,9 @@ class Verdict(BaseModel):
         evidence: Every signal's evidence, applicable or not.
         engine_version: The engine and calibration that produced it.
         conflicts: Conflicts between high-trust signals; any forces abstain.
+        prior_ai: The prior probability of AI the evidence was added to. A fitted
+            calibration keeps the prior it was fitted at, so this can differ from the
+            prior a caller asked for.
     """
 
     model_config = ConfigDict(frozen=True)
@@ -111,6 +114,7 @@ class Verdict(BaseModel):
     evidence: tuple[Evidence, ...]
     engine_version: str
     conflicts: tuple[str, ...] = ()
+    prior_ai: float = 0.5
 
 
 @dataclass(frozen=True)

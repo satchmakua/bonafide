@@ -1,12 +1,13 @@
 """Signal adapters — the plug-in detectors behind the ``Signal`` port (DESIGN.md §5, §6.1).
 
-M0 ships one placeholder text signal (``LexicalHeuristicSignal``). Real adapters land per
-milestone: C2PA provenance (M1); the text ensemble + SynthID-Text (M2); image forensics (M3).
+Each adapter turns one kind of observation into ``Evidence``: C2PA provenance
+(``provenance``), the zero-shot text detectors Binoculars and Fast-DetectGPT (``zeroshot``),
+and the SynthID-Text watermark reader (``synthid``). Adapters that need an optional extra
+import it lazily, so this package imports with the core dependencies alone.
 """
 
 from __future__ import annotations
 
 from .base import Signal, SignalRegistry, not_applicable
-from .lexical import LexicalHeuristicSignal
 
-__all__ = ["LexicalHeuristicSignal", "Signal", "SignalRegistry", "not_applicable"]
+__all__ = ["Signal", "SignalRegistry", "not_applicable"]

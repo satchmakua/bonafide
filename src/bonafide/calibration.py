@@ -2,8 +2,8 @@
 
 This module is **inference only** and pure-Python (no numpy) so it stays a zero-heavy-dep core
 that ``fusion.py`` can import. Fitting the calibrators/gates from labeled data lives in
-``training.py`` (the ``[calibrate]`` extra); the fitted objects serialize to JSON and load back
-here. Everything is a monotone function of the fused log-odds ``L``:
+``training.py`` (also pure Python); the fitted objects serialize to JSON and load back here.
+Everything is a monotone function of the fused log-odds ``L``:
 
 - ``Calibrator``    maps ``L`` to a calibrated probability (identity/sigmoid, Platt, or isotonic).
 - ``ConformalGate`` decides ai / human / abstain (a dead-band, or split-conformal with a
@@ -27,6 +27,12 @@ from ._version import __version__
 from .types import Decision
 
 INF = float("inf")
+
+CI_CONFIDENCE = 0.90
+"""The confidence level of the interval a fitted calibrator reports around ``p_ai``."""
+
+CI_Z = 1.6448536269514722
+"""The normal quantile for a two-sided interval at ``CI_CONFIDENCE``."""
 
 
 def logit(p: float) -> float:
@@ -233,20 +239,30 @@ class IdentityCalibrator:
 class PlattCalibrator:
     """Temperature/Platt scaling: ``p = sigmoid(a * L + b)`` with a scalar slope + bias.
 
-    Fit by ``training.fit_platt``. ``ci_halfwidth`` is a residual spread (in the scaled-logit
-    space) used to report an interval around the point estimate.
+    Fit by ``training.fit_platt``, which also records ``cov``: the covariance of the fitted
+    ``(a, b)``. From it the calibrator reports the standard interval for a logistic fit,
+    ``a * L + b`` give or take ``CI_Z`` standard errors, which is narrow where the fit had
+    many examples and widens away from them. It covers the sampling error of the two
+    fitted numbers. It does not cover a calibration curve that is not logistic in shape;
+    with enough examples the isotonic calibrator makes no such assumption.
+
+    A calibrator without ``cov`` (written before it existed, or built by hand) reads a
+    fixed ``ci_halfwidth`` either side instead.
 
     Attributes:
         a: The fitted slope.
         b: The fitted bias.
-        ci_halfwidth: The interval's half-width, in scaled log-odds.
+        ci_halfwidth: The fallback interval's half-width, in scaled log-odds.
         version: The calibrator's version.
+        cov: The variance of ``a``, the covariance of ``a`` and ``b``, and the variance
+            of ``b``; empty if not fitted.
     """
 
     a: float
     b: float
     ci_halfwidth: float = 1.0
     version: str = "platt-v1"
+    cov: tuple[float, ...] = ()
 
     def probability(self, log_odds: float) -> float:
         """The logistic of the scaled log-odds.
@@ -260,30 +276,39 @@ class PlattCalibrator:
         return sigmoid(self.a * log_odds + self.b)
 
     def interval(self, log_odds: float) -> tuple[float, float]:
-        """The logistic of the scaled log-odds `ci_halfwidth` either side.
+        """The confidence interval of the fitted probability at these log-odds.
 
         Args:
             log_odds: The fused log-odds.
 
         Returns:
-            The interval's low and high probabilities.
+            The interval's low and high probabilities. Without a fitted covariance, the
+            logistic of the scaled log-odds `ci_halfwidth` either side.
         """
         center = self.a * log_odds + self.b
-        return (sigmoid(center - self.ci_halfwidth), sigmoid(center + self.ci_halfwidth))
+        half = self.ci_halfwidth
+        if len(self.cov) == 3:
+            var_a, cov_ab, var_b = self.cov
+            variance = log_odds * log_odds * var_a + 2.0 * log_odds * cov_ab + var_b
+            half = CI_Z * math.sqrt(max(variance, 0.0))
+        return (sigmoid(center - half), sigmoid(center + half))
 
     def to_dict(self) -> dict[str, Any]:
         """The calibrator as JSON-ready data.
 
         Returns:
-            Its kind, fitted parameters and version.
+            Its kind, fitted parameters and version, and the covariance if fitted.
         """
-        return {
+        data: dict[str, Any] = {
             "kind": "platt",
             "a": self.a,
             "b": self.b,
             "ci_halfwidth": self.ci_halfwidth,
             "version": self.version,
         }
+        if self.cov:
+            data["cov"] = list(self.cov)
+        return data
 
 
 @dataclass(frozen=True)
@@ -294,17 +319,26 @@ class IsotonicCalibrator:
     Fit by ``training.fit_isotonic`` (pool-adjacent-violators). Inference is a pure-Python
     interpolation, so no numpy is needed at runtime.
 
+    A fit also records ``lo`` and ``hi``: at each breakpoint, a confidence interval for the
+    share of AI among calibration examples scored like it. That is the interval a Verdict
+    reports. A table without them (written before they existed, or built by hand) falls
+    back to reading ``ys`` a fixed ``ci_halfwidth`` either side.
+
     Attributes:
         xs: The sorted log-odds breakpoints.
         ys: The calibrated probability at each breakpoint, non-decreasing.
-        ci_halfwidth: The interval's half-width, in log-odds.
+        ci_halfwidth: The fallback interval's half-width, in log-odds.
         version: The calibrator's version.
+        lo: The interval's lower bound at each breakpoint; empty if not fitted.
+        hi: The interval's upper bound at each breakpoint; empty if not fitted.
     """
 
     xs: tuple[float, ...]
     ys: tuple[float, ...]
     ci_halfwidth: float = 1.0
     version: str = "isotonic-v1"
+    lo: tuple[float, ...] = ()
+    hi: tuple[float, ...] = ()
 
     def probability(self, log_odds: float) -> float:
         """Read the calibrated probability off the table.
@@ -318,14 +352,17 @@ class IsotonicCalibrator:
         return _interp(log_odds, self.xs, self.ys)
 
     def interval(self, log_odds: float) -> tuple[float, float]:
-        """Read the table `ci_halfwidth` either side of the log-odds.
+        """Read the fitted confidence interval off the table.
 
         Args:
             log_odds: The fused log-odds.
 
         Returns:
-            The interval's low and high probabilities.
+            The interval's low and high probabilities. Without fitted bounds, the
+            calibrated probabilities `ci_halfwidth` either side of the log-odds.
         """
+        if self.lo and self.hi:
+            return (_interp(log_odds, self.xs, self.lo), _interp(log_odds, self.xs, self.hi))
         return (
             _interp(log_odds - self.ci_halfwidth, self.xs, self.ys),
             _interp(log_odds + self.ci_halfwidth, self.xs, self.ys),
@@ -335,15 +372,19 @@ class IsotonicCalibrator:
         """The calibrator as JSON-ready data.
 
         Returns:
-            Its kind, table and version.
+            Its kind, table and version, and the interval bounds if fitted.
         """
-        return {
+        data: dict[str, Any] = {
             "kind": "isotonic",
             "xs": list(self.xs),
             "ys": list(self.ys),
             "ci_halfwidth": self.ci_halfwidth,
             "version": self.version,
         }
+        if self.lo and self.hi:
+            data["lo"] = list(self.lo)
+            data["hi"] = list(self.hi)
+        return data
 
 
 def calibrator_from_dict(data: dict[str, Any]) -> Calibrator:
@@ -363,7 +404,11 @@ def calibrator_from_dict(data: dict[str, Any]) -> Calibrator:
         return IdentityCalibrator(ci_margin=data["ci_margin"], version=data["version"])
     if kind == "platt":
         return PlattCalibrator(
-            a=data["a"], b=data["b"], ci_halfwidth=data["ci_halfwidth"], version=data["version"]
+            a=data["a"],
+            b=data["b"],
+            ci_halfwidth=data["ci_halfwidth"],
+            version=data["version"],
+            cov=tuple(data.get("cov", ())),
         )
     if kind == "isotonic":
         return IsotonicCalibrator(
@@ -371,6 +416,8 @@ def calibrator_from_dict(data: dict[str, Any]) -> Calibrator:
             ys=tuple(data["ys"]),
             ci_halfwidth=data["ci_halfwidth"],
             version=data["version"],
+            lo=tuple(data.get("lo", ())),
+            hi=tuple(data.get("hi", ())),
         )
     raise ValueError(f"unknown calibrator kind: {kind!r}")
 

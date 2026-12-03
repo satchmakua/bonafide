@@ -4,8 +4,16 @@ from __future__ import annotations
 
 import math
 
-from bonafide.calibration import DeadbandGate, sigmoid
-from bonafide.fusion import fuse
+import pytest
+
+from bonafide.calibration import (
+    DeadbandGate,
+    IdentityCalibrator,
+    PlattCalibrator,
+    logit,
+    sigmoid,
+)
+from bonafide.fusion import fuse, judge, raw_log_odds, split_log_odds
 from bonafide.types import Evidence, Modality, SignalTier
 
 OPEN_GATE = DeadbandGate(deadband=0.0)  # never abstains, so we can assert on the raw sign
@@ -89,3 +97,47 @@ def test_every_signal_is_reported_in_the_verdict() -> None:
     ev = [_ev(2.0, 1.0, signal_id="a"), _ev(0.0, 0.0, applicable=False, signal_id="b")]
     v = fuse(ev, modality=Modality.TEXT, engine_version="t")
     assert {e.signal_id for e in v.evidence} == {"a", "b"}
+
+
+def test_conclusive_evidence_is_kept_apart_from_the_rest() -> None:
+    ev = [
+        _ev(2.0, 0.5, signal_id="a"),
+        _ev(-1.0, 1.0, signal_id="b"),
+        _ev(6.0, 1.0, tier=SignalTier.CONCLUSIVE, signal_id="watermark"),
+        _ev(9.0, 1.0, applicable=False, signal_id="off"),
+    ]
+    scored, decisive = split_log_odds(ev, prior_ai=0.2)
+    assert scored == pytest.approx(logit(0.2) + 1.0 - 1.0)
+    assert decisive == 6.0
+    assert raw_log_odds(ev, prior_ai=0.2) == scored
+    assert split_log_odds([_ev(1.0, 1.0, applicable=False)]) == (None, None)
+    only = [_ev(6.0, 1.0, tier=SignalTier.CONCLUSIVE)]
+    assert split_log_odds(only) == (None, 6.0)
+
+
+def test_conclusive_evidence_is_added_after_calibration() -> None:
+    # A calibration that halves the detectors' log-odds must not halve a watermark's.
+    halving = PlattCalibrator(a=0.5, b=0.0)
+    ev = [
+        _ev(2.0, 1.0, signal_id="detector"),
+        _ev(6.0, 1.0, tier=SignalTier.CONCLUSIVE, signal_id="watermark"),
+    ]
+    v = fuse(ev, modality=Modality.TEXT, engine_version="t", calibrator=halving, gate=OPEN_GATE)
+    assert v.p_ai == pytest.approx(sigmoid(0.5 * 2.0 + 6.0))
+    low, high = halving.interval(2.0)
+    assert v.ci == pytest.approx((sigmoid(logit(low) + 6.0), sigmoid(logit(high) + 6.0)))
+    assert v.decision == "ai"
+
+
+def test_conclusive_evidence_alone_is_read_at_face_value() -> None:
+    # The calibration maps the detectors' scale, which a lone watermark never was on.
+    halving = PlattCalibrator(a=0.5, b=0.0)
+    ev = [_ev(6.0, 1.0, tier=SignalTier.CONCLUSIVE, signal_id="watermark")]
+    v = fuse(ev, modality=Modality.TEXT, engine_version="t", calibrator=halving, gate=OPEN_GATE)
+    assert v.p_ai == pytest.approx(sigmoid(6.0))
+    assert v.decision == "ai"
+
+
+def test_judging_needs_some_evidence() -> None:
+    with pytest.raises(ValueError, match="needs evidence"):
+        judge(None, None, prior_ai=0.5, alpha=0.1, calibrator=IdentityCalibrator(), gate=OPEN_GATE)

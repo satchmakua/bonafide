@@ -46,12 +46,20 @@ The milestone checklist.
   reports ECE / FPR / coverage; on synthetic scores, isotonic cuts ECE 0.069 → 0.008 and empirical
   conformal coverage tracks the 1-α target (both pinned by tests).
 
-- [ ] **M2b — Neural text detector ensemble.** Add Binoculars + Fast-DetectGPT (zero-shot, over an
-  Apache-2.0 scoring LLM behind the `[text]` extra) and the SynthID-Text watermark adapter; fit the
-  M2a calibrator + conformal gate on the RAID benchmark (incl. a non-native-English slice) and ship
-  the trained artifact as the default. Retire the `lexical.py` placeholder.
-  **Test:** `bonafide detect essay.txt` → a calibrated `p_ai` with a CI and honest `abstain` on
-  borderline text; `bonafide eval raid.jsonl -c shipped.json` prints ECE < 0.05 and the target FPR.
+- [ ] **M2b — Neural text detector ensemble.** Added Binoculars and Fast-DetectGPT, read off
+  one forward pass of an Apache-2.0 model pair behind the `[text]` extra. SmolLM2-360M base +
+  instruct won a measured bake-off against SmolLM2-1.7B and Qwen2.5-0.5B/1.5B (ADR-0005). Each
+  detector's score is linked to evidence by a fitted table per text length, the two are
+  weighted by held-out log-loss, and a guard declines text the fit never saw. Added the
+  SynthID-Text reader: an exact binomial test turned into certified evidence (ADR-0007).
+  Conclusive evidence now joins after calibration (ADR-0006). The profile is fitted on RAID's
+  train split, the calibrator and a conformal gate at alpha 0.01 on its calibration split, and
+  both ship as the default; results on held-out RAID text, RAID's adversarial attacks and
+  Liang et al.'s essays (TOEFL essays by non-native writers among them) are in
+  [docs/eval/text.md](docs/eval/text.md). The `lexical.py` placeholder is gone.
+  **Test:** `bonafide detect essay.txt` -> a calibrated `p_ai` with a CI and honest `abstain`
+  on borderline text; `bonafide eval` on the held-out test split with the shipped calibration
+  prints ECE < 0.05 and the target FPR. M2B_MEASURED
 
 - [ ] **M3 — Image ML ensemble + multi-signal fusion.** Add open image-forensics detector(s) so an
   image fuses provenance + watermark + ML; turn on conflict surfacing (C2PA "camera" vs. pixel tells).
@@ -91,22 +99,15 @@ on httpx with a public API, `kinescope.patch()`, whole applications as gatecheck
 probability and command graders. Then Sooth, my forecasting bot, and Countercheck, my
 store-chatbot checker, become the first hosts.
 
-**Paused (decided 2026-11-28).** Bonafide doesn't meet the bar above, and I'm not going to
-pretend it does:
+**Stopped after M2b (Dec 2, 2026).** I finished M2b ahead of a workload, so the text
+detectors are real, fitted and measured. Nothing past it is planned:
 
-- **No real workload.** None of my projects needs a verdict on text or images on a
+- **Still no real workload.** None of my projects needs a verdict on text or images on a
   schedule. LSAP-1 measures how prose is built and rules detection out by design, so it
   isn't one.
-- **The text signal is still the M0 placeholder.** Building the neural ensemble (M2b) with
-  nothing to run it on would be a feature no workload asked for.
-- **What is real stays as it is.** The C2PA / Content Credentials check and the calibration
-  and abstention core work, are tested, and stay installable from PyPI.
-
-**What un-pauses it:** a workload of mine that needs a verdict on a schedule. Two would
-count: an image pipeline where provenance matters, or my fiction's slop checks wanting a
-calibrated score in place of heuristics. When one exists, the first step is a one-day
-go/no-go: run Binoculars with a small model pair on this laptop's GPU against that
-workload's own text, and continue to M2b only if it separates the two classes there.
+- **What is real stays as it is.** The C2PA / Content Credentials check, the text
+  detectors, and the calibration and abstention core work and are tested.
+- **M3 onward stays unbuilt.** The milestones above are the design's plan, not a schedule.
 
 ---
 

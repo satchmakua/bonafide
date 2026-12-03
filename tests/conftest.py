@@ -19,6 +19,20 @@ import pytest
 FIXTURES = Path(__file__).parent / "fixtures"
 
 
+@pytest.fixture(autouse=True)
+def _detached_from_the_machine(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep every test independent of what is installed and configured on this machine.
+
+    Without this, a text test would load several GB of model weights when the ``[text]``
+    extra happens to be installed and give a different verdict when it is not. Tests that
+    want the text detectors build them explicitly, from a profile and saved statistics.
+    """
+    monkeypatch.setenv("BONAFIDE_TEXT_PROFILE", "none")
+    monkeypatch.delenv("BONAFIDE_CALIBRATION", raising=False)
+    monkeypatch.delenv("BONAFIDE_SYNTHID", raising=False)
+    monkeypatch.delenv("BONAFIDE_DEVICE", raising=False)
+
+
 def _png_chunk(kind: bytes, data: bytes) -> bytes:
     return (
         struct.pack(">I", len(data))

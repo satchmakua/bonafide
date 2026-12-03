@@ -1,4 +1,5 @@
-# CI — lint, typecheck, and test on every push / PR.
+# CI — lint, typecheck, and test on every push / PR. A second job runs the tests that need
+# the [text] extra (tiny in-memory models on a CPU build of PyTorch).
 name: CI
 
 on:
@@ -31,10 +32,33 @@ jobs:
         run: ruff check .
 
       - name: Docstrings
-        run: pydoclint src
+        run: pydoclint src scripts
 
       - name: Typecheck
-        run: mypy src tests
+        run: mypy src tests scripts
 
       - name: Test
         run: pytest
+
+  text:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+
+      # The CPU build of PyTorch is a fraction of the CUDA build's size, and these tests
+      # run small models on the CPU. Installed first, it satisfies the [text] extra.
+      - name: Install
+        run: |
+          uv pip install --system --index-url https://download.pytorch.org/whl/cpu "torch>=2.11,<3"
+          uv pip install --system -e ".[dev,text]"
+
+      - name: Test the scorer and the watermark reader
+        run: pytest tests/test_scoring.py tests/test_synthid.py

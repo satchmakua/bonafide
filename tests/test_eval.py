@@ -3,10 +3,14 @@
 from __future__ import annotations
 
 import math
+import random
 from pathlib import Path
 
+import pytest
+
 from bonafide import CalibrationArtifact, detect_text
-from bonafide.calibration import PlattCalibrator, SplitConformalGate
+from bonafide.calibration import PlattCalibrator, SplitConformalGate, sigmoid
+from bonafide.engine import fitted_signals
 from bonafide.eval import (
     Scored,
     auroc,
@@ -18,7 +22,10 @@ from bonafide.eval import (
     run_eval,
     score_corpus,
 )
-from bonafide.training import fit_artifact
+from bonafide.fusion import judge
+from bonafide.training import fit_artifact, fit_conformal_gate
+from bonafide.types import Modality
+from textkit import corpus, essay, word_registry, write_corpus
 
 
 def test_ece_hand_value() -> None:
@@ -65,38 +72,39 @@ def test_decision_rates_and_coverage() -> None:
 
 
 def test_end_to_end_fit_eval_and_detect(tmp_path: Path) -> None:
-    # A tiny corpus where AI text is lexically repetitive (low type-token ratio) and human text
-    # is diverse — enough for the lexical signal to separate and the calibrator to fit.
-    corpus = tmp_path / "corpus.jsonl"
-    lines = []
-    for i in range(40):
-        lines.append(
-            f'{{"text": "{("the same words over and over " * 6).strip()} {i}", "label": "ai"}}'
-        )
-        varied = " ".join(f"word{i}x{j}" for j in range(30))
-        lines.append(f'{{"text": "{varied}", "label": "human"}}')
-    corpus.write_text("\n".join(lines), encoding="utf-8")
-
-    examples = load_corpus(corpus)
-    assert len(examples) == 80
-
-    scored = score_corpus(examples)
+    # Fit on one corpus, evaluate on a fresh one: the word-level detectors separate the
+    # classes, and the calibration fitted on their fused log-odds holds up on new text.
+    registry = word_registry()
+    scored = score_corpus(corpus(200, seed=21), registry=registry)
     labeled = [(s.log_odds, s.label) for s in scored if s.log_odds is not None]
     log_odds, labels = zip(*labeled, strict=True)
-    artifact = fit_artifact(list(log_odds), list(labels), method="isotonic", alpha=0.1)
-
+    artifact = fit_artifact(
+        list(log_odds),
+        list(labels),
+        method="isotonic",
+        alpha=0.1,
+        meta={"modality": "text", "signals": fitted_signals(registry, Modality.TEXT)},
+    )
     path = tmp_path / "cal.json"
     artifact.save(path)
     loaded = CalibrationArtifact.load(path)
+    assert loaded.version == artifact.version
 
     # The fitted artifact flows into detection and is stamped into the verdict.
-    verdict = detect_text("the same words over and over " * 6, calibration=loaded)
+    verdict = detect_text(essay(random.Random(22), 1, 100), registry=registry, calibration=loaded)
     assert loaded.version in verdict.engine_version
-    assert 0.0 <= verdict.p_ai <= 1.0
 
-    report = run_eval(corpus, artifact_path=path)
-    assert report.n == 80
-    assert not math.isnan(report.ece)
+    held_out = tmp_path / "corpus.jsonl"
+    write_corpus(held_out, {"test": corpus(200, seed=23)})
+    report = run_eval(held_out, artifact_path=path, registry=registry, group_by="length")
+    assert report.n == 400 and report.n_scored == 400
+    assert report.auroc > 0.9
+    assert report.ece < 0.08
+    # The gate promises 90% coverage of each class; 400 fresh texts land near it.
+    assert report.target_coverage == pytest.approx(0.9)
+    assert report.coverage_ai >= 0.8 and report.coverage_human >= 0.8
+    assert set(report.groups) == {"short", "long"}
+    assert "by group:" in format_report(report)
 
 
 def test_bom_prefixed_corpus_loads(tmp_path: Path) -> None:
@@ -111,9 +119,6 @@ def test_bom_prefixed_corpus_loads(tmp_path: Path) -> None:
 def test_fitted_prior_is_locked_at_inference() -> None:
     # A calibrator fit at prior 0.5 must not be silently re-scaled by a caller's --prior; the
     # artifact's recorded prior wins, so the verdict stays on the calibrated scale.
-    from bonafide.calibration import PlattCalibrator
-    from bonafide.training import fit_conformal_gate
-
     xs = [float(i - 20) for i in range(40)]
     ys = [1 if x > 0 else 0 for x in xs]
     art = CalibrationArtifact(
@@ -121,8 +126,41 @@ def test_fitted_prior_is_locked_at_inference() -> None:
         gate=fit_conformal_gate(xs, ys, alpha=0.1),
         meta={"prior_ai": 0.5},
     )
-    v_default = detect_text("the same words over and over " * 6, calibration=art)
-    v_biased = detect_text("the same words over and over " * 6, calibration=art, prior_ai=0.99)
+    text = essay(random.Random(24), 1, 100)
+    v_default = detect_text(text, registry=word_registry(), calibration=art)
+    v_biased = detect_text(text, registry=word_registry(), calibration=art, prior_ai=0.99)
+    assert any(e.applicable for e in v_default.evidence)
     assert v_default.p_ai == v_biased.p_ai  # the caller's prior was ignored (locked to 0.5)
+    assert v_biased.prior_ai == 0.5
     # And the coverage reported is the gate's guarantee (1 - 0.1), not 1 - the detect alpha.
     assert v_default.coverage == 0.9
+
+
+def test_conclusive_evidence_is_judged_after_calibration() -> None:
+    # A text only a watermark spoke to is read at face value; one the detectors also read
+    # gets the watermark's evidence on top of the calibrated probability. Evaluation goes
+    # through the same judgment as detection.
+    art = CalibrationArtifact(
+        calibrator=PlattCalibrator(a=0.5, b=0.0),
+        gate=SplitConformalGate(q_ai=-1.0, q_human=-1.0, alpha=0.1),
+        meta={"prior_ai": 0.5},
+    )
+    scored = [
+        Scored(None, 1, "watermark only", conclusive=8.0),
+        Scored(-2.0, 1, "both", conclusive=8.0),
+        Scored(-2.0, 0, "detectors only"),
+    ]
+    rep = evaluate(scored, art)
+    assert rep.n_scored == 3
+    assert rep.groups["watermark only"].tpr == 1.0  # 0 + 8 clears the gate's threshold of 1
+    assert rep.groups["both"].tpr == 1.0  # -2 + 8 = 6 does too
+    assert rep.groups["detectors only"].fpr == 0.0
+    # The probabilities behind them: sigmoid(8) and sigmoid(logit(sigmoid(-1)) + 8).
+    def p_ai(scored: float | None) -> float:
+        p, _, _ = judge(
+            scored, 8.0, prior_ai=0.5, alpha=0.1, calibrator=art.calibrator, gate=art.gate
+        )
+        return p
+
+    assert p_ai(None) == pytest.approx(sigmoid(8.0))
+    assert p_ai(-2.0) == pytest.approx(sigmoid(-1.0 + 8.0))

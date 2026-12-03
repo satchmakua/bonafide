@@ -5,7 +5,7 @@
 
 ## Context
 
-Bedrock's whole pitch is *honesty*: a probability you can trust and an explicit "I don't know",
+Bonafide's whole pitch is *honesty*: a probability you can trust and an explicit "I don't know",
 instead of the confident binaries that made incumbent text detectors dangerous (5–12% false
 positives on non-native English writers; §1 of DESIGN). Two things have to be real for that
 claim to hold:
@@ -58,6 +58,6 @@ and CLI say so); the coverage guarantee is a statement about *future* exchangeab
   surfaced, not hidden (fit-time signal / eval visibility).
 - We own the numerics (Platt convergence on separable data, PAVA correctness). Covered by tests;
   the tradeoff for dropping a maintained library is ours to carry.
-- A trained, validated artifact is **not** shipped yet — the default stays uncalibrated
-  (identity + dead-band) and honestly labels itself as such. A calibrator fit on a real
-  benchmark (RAID) ships with the M2b detector ensemble.
+- Without a fitted artifact the default is uncalibrated (identity + dead-band) and labels
+  itself as such. The first artifact fitted on a real benchmark (RAID) ships with the text
+  ensemble (ADR-0005), and is used only by runs whose signals it was fitted on.

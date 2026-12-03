@@ -65,12 +65,12 @@ You should be able to picture it: `bonafide detect photo.jpg` → a card that sa
 |---|---|---|
 | Core engine | **Python 3.11+** (dev on 3.11) | Every detector, model, and calibration tool lives in the Python ML ecosystem (PyTorch, `transformers`, scikit-learn). The core belongs where the signals are. `uv` manages the env; `hatchling` builds. |
 | Provenance | **`c2pa-python` ≈0.36 (binding to Rust `c2pa-rs`)** | Official Content Authenticity Initiative reference implementation; validates C2PA 2.x manifests + the CA trust list; wide format support (JPEG/PNG/WebP/TIFF/AVIF/HEIF/MP4/MOV/PDF). Rust-backed = correct + fast. |
-| Text watermark | **SynthID-Text via HF `transformers` ≥4.46** | The only open-source watermark detector (Weighted Mean, no training; Bayesian, trained). Image/audio/video SynthID detection is gated to Google's portal — handled as a context signal (§6.3). |
+| Text watermark | **SynthID-Text via HF `transformers` ≥5.25** | The only open-source text watermark. Bonafide reads its g-values with an exact binomial test and a certified p-value-to-evidence conversion, no training (ADR-0007). Image/audio/video SynthID detection is gated to Google's portal — handled as a context signal (§6.3). |
 | Text detectors | **Binoculars + Fast-DetectGPT** (zero-shot) | No training data required to launch; Binoculars is known for very low FPR at a fixed threshold; both open-source and evaluated on the RAID robustness benchmark. |
-| Scoring LLM | **Falcon-7B or Qwen2.5-7B (Apache-2.0), PyTorch** | Zero-shot detectors need an observer LLM; Apache-2.0 keeps the open core license-clean (avoids Llama's MAU clause). Runs on one mid GPU; CPU fallback for small inputs. |
+| Scoring LLM | **SmolLM2-360M base + instruct (Apache-2.0), PyTorch** | Zero-shot detectors need an observer and a performer model sharing a tokenizer. Chosen over Qwen2.5-0.5B/1.5B and SmolLM2-1.7B by a held-out bake-off on RAID: the best calibrated fit and the smallest download (ADR-0005). Apache-2.0 keeps the open core license-clean (avoids Llama's MAU clause). Runs on any GPU, or on a CPU more slowly. |
 | Image detectors | **Open HF image-forensics model(s)** + opt-in **Reality Defender / Hive** adapters | Seed with open detectors so the core stands alone; third-party APIs are adapters (RD has a free dev tier). |
 | Calibration | **pure-Python: Platt (Newton) + isotonic (PAVA) + split-conformal** | Hand-verifiable and dependency-free, so the calibration core imports into `fusion` with zero heavy deps. Chosen over sklearn/MAPIE — ADR-0004. |
-| Fusion meta-model | **Logistic regression / gradient-boosted stacker (scikit-learn)** | Interpretable stacked ensemble over signal features — the proven pattern (MOSAIC, authio's 12-model meta-classifier). Interpretability *is* a feature here. |
+| Fusion weights | **Reliability weights fitted on held-out evidence (pure Python)** | Each detector's weight is fitted on evidence from texts its score links never saw, so two detectors reading the same statistics share one vote (ADR-0005). A weighted log-odds sum stays readable term by term; interpretability *is* a feature here. |
 | Service API | **FastAPI + Pydantic v2 + Uvicorn** | Async, typed, OpenAPI for free; same language as the core, so the SDK and service share models. |
 | Async media jobs | **Redis + Arq** | Image/video inference is slow and GPU-bound; a queue keeps `/detect` responsive and is the seam video needs later. |
 | Storage | **Postgres 16** (verdict ledger + audit) + **S3-compatible object store** (media blobs) | Durable, queryable, auditable verdict history; blobs out of the DB. |
@@ -94,10 +94,13 @@ prior:        L0   = logit(P_prior(AI))                # configurable per domain
 per signal i: ℓ_i  = w_i · s_i                         # only if signal is applicable
                      s_i = log[ p(evidence_i | AI) / p(evidence_i | human) ]   # the LLR
                      w_i ∈ [0,1]                        # reliability in THIS context (OOD ⇒ ~0)
-fused:        L    = L0 + Σ_i ℓ_i                       # applicable signals only
-calibrate:    p_ai = g(L)                              # g = isotonic / temperature, fit on labeled data
-gate:         decision, coverage = conformal(L, α)     # {ai} / {human} / abstain, guaranteed 1−α coverage
+fused:        L    = L0 + Σ_i ℓ_i                       # applicable non-conclusive signals only
+calibrate:    p    = g(L)                              # g = isotonic / Platt, fit on labeled data
+conclusive:   p_ai = sigmoid(logit(p) + Σ_c ℓ_c)       # provenance / watermark, added after g (ADR-0006)
+gate:         decision, coverage = conformal(L + Σ_c ℓ_c, α)   # {ai} / {human} / abstain, guaranteed 1−α coverage
 ```
+
+The calibration is fitted on the statistical detectors' fused log-odds, so it knows their scale and nothing else. A conclusive signal's `ℓ_c` is already an exact likelihood ratio; passing it through `g` would cap it at the calibration's top or rescale it by a slope fitted for something else. So it is added after calibration, and an input that only a conclusive signal speaks to is read at face value (ADR-0006).
 
 **Why log-odds + reliability weights.** Independent evidence combines additively in log-odds (Bayes). A conclusive signal has a huge `|s_i|`, so it dominates *correctly* — but it's still expressed as evidence, so a *conflicting* conclusive signal (tampered manifest vs. forensic tells) doesn't get silently overridden; both land in the record and trip conflict detection. Weak signals have small `|s_i|` and accumulate honestly. `w_i` is where the OOD guard and per-signal trust live: flag a text as out-of-distribution (too short, heavy paraphrase) and its detectors' `w_i → 0`, so they *stop voting* instead of voting wrong.
 
@@ -145,10 +148,10 @@ def fuse(evidence: list[Evidence], *, prior_ai: float,
     applicable = [e for e in evidence if e.applicable]
     if not applicable:
         return _abstain(evidence, reason="no applicable signals")
-    L  = logit(prior_ai) + sum(e.reliability * e.llr for e in applicable)
-    p  = calibrator.transform(L)                       # calibrated probability
-    ci = calibrator.interval(L)                        # CI from the calibration set
-    decision, coverage = conformal.decide(L, alpha)    # may return "abstain"
+    scored, decisive = split_log_odds(applicable, prior_ai=prior_ai)   # non-conclusive / conclusive
+    p, ci = calibrator.transform(scored), calibrator.interval(scored)  # CI from the calibration set
+    p, ci = shift(p, ci, by=decisive)                  # conclusive evidence, after calibration
+    decision, coverage = conformal.decide(scored + decisive, alpha)    # may return "abstain"
     conflicts = detect_conflicts(applicable)           # e.g. CONCLUSIVE signals of opposite sign
     if conflicts and decision != "abstain":
         decision = "abstain"                           # honesty beats a coin-flip
@@ -229,16 +232,16 @@ Validates the manifest, checks the signature against the bundled CAI + C2PA-conf
 - Manifest valid but carrying **no** origin markers → `llr = 0`. A signed manifest is not evidence of human origin; AI-origin assertions can simply be omitted.
 
 ### 6.3 Watermark adapter — SynthID-Text
-Weighted-Mean detector (no training) + Bayesian detector (trained) over supported models → CONCLUSIVE-tier `+llr` when a watermark is found; `applicable=False` when the text is too short or the model family isn't covered. Image/audio/video SynthID detection is currently gated to Google's portal, so for those modalities Bonafide emits a **CONTEXT** signal ("SynthID check recommended — verify at Google's SynthID Detector") until a programmatic API exists. Tracked in §9.
+Reads the watermarks an operator configures (`BONAFIDE_SYNTHID`: keys, tokenizer, table settings, and the share of AI text expected to carry the mark). It counts the g-values that are 1 (repeated contexts left out) and tests the count with an exact binomial tail: unwatermarked text has a known rate. The p-value becomes evidence through Vovk and Wang's calibrator, whose false-alarm rate is certified without training data, mixed with the configured share → CONCLUSIVE-tier `+llr` when `p < share`, capped at about ten million to one; `applicable=False` when the text is too short or no watermark shows. Weighted-mean and Bayesian detectors were set aside: neither has an exact null, and the Bayesian one needs training per key set (ADR-0007). Image/audio/video SynthID detection is currently gated to Google's portal, so for those modalities Bonafide emits a **CONTEXT** signal ("SynthID check recommended — verify at Google's SynthID Detector") until a programmatic API exists. Tracked in §9.
 
 ### 6.4 Text detector ensemble
-Binoculars (cross-perplexity between two observer LLMs) + Fast-DetectGPT (conditional-probability curvature) share one loaded scoring LLM. Each converts its score to an `llr` via a fitted logistic link; features (perplexity, cross-perplexity, curvature) also feed the meta-stacker. WEAK/STRONG tier. Paraphrase/adversarial edits raise the OOD flag (§6.6) → reliability drops.
+Binoculars (the performer's perplexity over the observer→performer cross-perplexity) + Fast-DetectGPT (analytic conditional-probability curvature) read the same per-token sums from one forward pass of a pinned observer/performer pair. The sums are kept at a grid of prefix lengths (32 … 512 tokens), so one pass over a labeled corpus fits every length. Each detector's score becomes an `llr` through a **fitted, count-bounded link table per length** (`textfit.fit_valley`): on real text the relation is a valley, not a line — human text sits in a band, and AI text spreads to *both* sides of it (greedy decoding is very predictable; sampling with a repetition penalty is abnormally unpredictable), so a logistic link gets one tail's sign wrong. Reliability weights are fitted on held-out evidence. WEAK tier. Text outside what the fit saw (look-alike letters, not English prose, under 32 tokens) is declined (§6.6) → contributes 0. The fitted profile ships with the package; the model pair was chosen by a bake-off (ADR-0005).
 
 ### 6.5 Image detector ensemble
 Open forensic model(s) (frequency-domain + diffusion-artifact detectors) as STRONG-tier signals, plus opt-in Reality Defender / Hive adapters. Returns `llr` + a region heat-map in `detail` for the evidence report.
 
 ### 6.6 Modality router & OOD guard
-Sniffs the type (magic bytes / MIME), routes to that modality's registered signals, and runs an **out-of-distribution guard** that sets `reliability → 0` when an input is outside a signal's competence (text under N tokens, unsupported image codec, heavy re-encoding). The guard is why Bonafide degrades to *abstain* instead of to *confidently wrong* — the single biggest lesson from the ~50% real-world accuracy drop the incumbents hide.
+Sniffs the type (magic bytes / MIME), routes to that modality's registered signals, and runs an **out-of-distribution guard** that declines an input outside a signal's competence (text under 32 scored tokens, words spelled with look-alike letters from another alphabet, text that is not English prose, unsupported image codec, heavy re-encoding); a declined signal is `applicable=False` and contributes 0. Zero-width characters are removed before scoring, and counted. The text limits are fitted with the profile, at the edge of the text the fit saw. The guard is why Bonafide degrades to *abstain* instead of to *confidently wrong* — the single biggest lesson from the ~50% real-world accuracy drop the incumbents hide.
 
 ### 6.7 Fusion engine
 Implements §4 exactly. Pure, deterministic, unit-tested against hand-computed log-odds. Owns conflict detection and the conformal gate.
@@ -246,7 +249,7 @@ Implements §4 exactly. Pure, deterministic, unit-tested against hand-computed l
 ### 6.8 Calibration & evaluation harness *(this is an ML product — evaluation is a first-class subsystem)*
 - **Benchmarks:** RAID (text robustness, incl. adversarial/paraphrase splits) + a curated image set spanning generators (Midjourney/Imagen/SD/Flux) and real photography.
 - **Metrics:** ECE (calibration), FPR at the chosen operating point (esp. a *non-native-English* slice — the harm we refuse to cause), abstention rate, and conformal coverage vs. target.
-- **Artifacts:** a fitted `CalibrationArtifact` (calibrator + conformal gate + fit-time prior), content-fingerprinted and stamped into every `Verdict`. The prior is locked at inference so a caller can't silently re-scale a calibrated model.
+- **Artifacts:** a fitted `CalibrationArtifact` (calibrator + conformal gate + fit-time prior), content-fingerprinted and stamped into every `Verdict`. The prior is locked at inference so a caller can't silently re-scale a calibrated model. An artifact records the exact versions of the signals it was fitted on and is used only by a run whose signals match. A run takes the caller's artifact, else the one `BONAFIDE_CALIBRATION` names, else the artifact bundled for that modality when it fits, else the honestly uncalibrated fallback; the package ships one for text, fitted with the bundled profile.
 - **Coverage is the gate's, not a knob:** a `Verdict`'s reported coverage comes from the conformal gate that actually decided (`1-α_fit`), never from a runtime `α` — reporting the latter would *overstate* the guarantee, the precise dishonesty this project rejects.
 - **Train/test discipline:** the coverage guarantee and calibration assume the calibration set is exchangeable with, and not reused as, the evaluation/production data. Held-out evaluation is the honest path (ADR-0004).
 

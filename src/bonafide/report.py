@@ -72,7 +72,12 @@ def format_verdict(verdict: Verdict) -> str:
             )
             lines.append(row + (f"   ({detail})" if detail else ""))
         else:
-            lines.append(f"  [-] {e.signal_id:<20} not applicable")
+            # Why a signal stayed silent is part of the evidence: "too short", "the models
+            # are not installed" and "not English prose" call for different next steps.
+            note = e.detail.get("note")
+            lines.append(
+                f"  [-] {e.signal_id:<20} not applicable" + (f": {_safe(note)}" if note else "")
+            )
     lines.append("")
     conflicts = "; ".join(_safe(c) for c in verdict.conflicts) if verdict.conflicts else "none"
     lines.append(f"Conflicts: {conflicts}")
